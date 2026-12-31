@@ -14,6 +14,9 @@ Steam one over the other before loading, so this editor always writes both.
   savediver.py --install FILE [SLOT]
                          put a .sav or .json into a slot. With no slot, uses
                          Manual 1 and Autosave 1, so Continue opens it too
+  savediver.py --big     full screen with large buttons, as in Game Mode
+  savediver.py --add-to-menu    add SaveDiver to the start menu (Linux)
+  savediver.py --add-to-steam   the same, and add it to Steam (SteamOS)
 """
 import datetime
 import json
@@ -26,6 +29,8 @@ import sys
 import zlib
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+
+from controls import Screen, game_mode
 
 APP = "1868140"
 KEY = b"GameData"
@@ -378,9 +383,9 @@ def save_details(data):
 
 THEMES = {
     "dark": dict(bg="#1b2028", field="#12161c", button="#2b3340", hover="#3a4556", text="#e4e9f0",
-                 dim="#7d8896", edge="#39424f", select="#1f6f8b"),
+                 dim="#97a3b1", edge="#39424f", select="#1f6f8b", ring="#5cc3e0"),
     "light": dict(bg="#eef1f5", field="#ffffff", button="#dde3ea", hover="#cbd4de", text="#1b2028",
-                  dim="#7d8896", edge="#b4bfcb", select="#1f6f8b"),
+                  dim="#5d6977", edge="#b4bfcb", select="#1f6f8b", ring="#1f6f8b"),
 }
 
 
@@ -406,30 +411,34 @@ def system_theme():
     return ("dark" if found[1] == "1" else "light") if found else None
 
 
-def apply_theme(root, ttk, name, rowheight):
+def apply_theme(root, ttk, name, rowheight, big):
     c = THEMES[name]
     bg, button, text, edge, select = c["bg"], c["button"], c["text"], c["edge"], c["select"]
-    for win in [root, *(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")]:
-        win.configure(bg=bg)
-    # The plain Tk widgets used by the number box and message boxes
-    for key, value in (("background", bg), ("foreground", text), ("activeBackground", c["hover"]),
-                       ("activeForeground", text), ("highlightBackground", bg),
-                       ("Button.background", button), ("Entry.background", c["field"]),
-                       ("Entry.insertBackground", text), ("selectBackground", select),
-                       ("selectForeground", "#ffffff")):
-        root.option_add(f"*{key}", value)
+    root.configure(bg=bg)
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure(".", background=bg, foreground=text, fieldbackground=c["field"], bordercolor=edge,
                     lightcolor=edge, darkcolor=edge, troughcolor=c["field"], arrowcolor=text,
                     insertcolor=text, selectbackground=select, selectforeground="#ffffff", focuscolor=select)
-    style.configure("TButton", background=button, padding=5)
-    style.configure("TScrollbar", background=button)
+    style.configure("TButton", background=button, padding=(12, 9) if big else 5)
+    style.configure("TEntry", padding=8 if big else 1)
+    style.configure("TScrollbar", background=button, arrowsize=26 if big else 14)
+    style.configure("Card.TFrame", background=c["field"], bordercolor=edge, relief="solid", borderwidth=1)
+    style.configure("Row.TFrame", background=c["field"])
+    for label in ("Card", "Number", "Dim"):
+        style.configure(f"{label}.TLabel", background=c["field"], foreground=c["dim"] if label == "Dim" else text)
+    style.configure("Number.TLabel", font="SaveDiverNumber")
+    style.configure("Hint.TLabel", foreground=c["dim"])
     style.configure("Treeview", background=c["field"], rowheight=rowheight)
     style.configure("Treeview.Heading", background=button, padding=4)
     for widget in ("TButton", "TScrollbar", "Treeview.Heading"):
         style.map(widget, background=[("disabled", bg), ("active", c["hover"])],
                   foreground=[("disabled", c["dim"])])
+    # What has the focus must be obvious without a mouse
+    style.map("TButton", background=[("disabled", bg), ("focus", select), ("active", c["hover"])],
+              foreground=[("disabled", c["dim"]), ("focus", "#ffffff")], bordercolor=[("focus", c["ring"])])
+    for widget in ("TEntry", "Treeview"):
+        style.map(widget, bordercolor=[("focus", c["ring"])], lightcolor=[("focus", c["ring"])])
     style.map("Treeview", background=[("selected", select)], foreground=[("selected", "#ffffff")])
 
 
@@ -445,30 +454,42 @@ def kde_picker(mode, start, pattern, parent):
     return "" if p.returncode == 1 else None
 
 
-def run_gui():
+def run_gui(big=False):
     import tkinter as tk
-    from tkinter import filedialog, font, messagebox, simpledialog, ttk
+    from tkinter import filedialog, font, ttk
 
     db = load_items()
     root = tk.Tk()
     root.title("SaveDiver")
+    big = big or game_mode()  # larger text and touch targets, full screen
+    icon = tk.PhotoImage(file=Path(__file__).with_name("icon.png"))
+    root.iconphoto(True, icon)
+    base = font.nametofont("TkDefaultFont")
+    if big:
+        size = -max(20, root.winfo_screenheight() * 21 // 800)
+        for name in ("TkDefaultFont", "TkTextFont", "TkHeadingFont"):
+            font.nametofont(name).configure(size=size)
+    number_font = font.Font(root, name="SaveDiverNumber", family=base.actual("family"),
+                            size=base.cget("size") * 2, weight="bold")
     # Tk's fixed row height cuts letters off with larger system fonts.
-    rowheight = font.nametofont("TkDefaultFont").metrics("linespace") + 4
+    line = base.metrics("linespace")
+    rowheight = line + (12 if big else 4)
 
     def follow_system(current=None):
         found = system_theme()
         name = found or current or "dark"
         if name != current:
-            apply_theme(root, ttk, name, rowheight)
+            apply_theme(root, ttk, name, rowheight, big)
         if found:  # keep up if the system changes while SaveDiver is open
             root.after(3000, follow_system, name)
 
     follow_system()
 
-    def fit(win, width, height):
-        """Open at this size, or wider if the text needs it."""
-        win.update_idletasks()
-        win.geometry(f"{max(width, win.winfo_reqwidth())}x{height}")
+    screen = Screen(root, ttk, big)
+    screen.fonts = icon, number_font  # Tk drops these if nothing keeps them
+
+    def confirm(text, yes):
+        return screen.ask(text, [("Cancel", False), (yes, True)], cancel=False)
 
     state = {"saves": [], "paths": None, "data": None, "rows": {}, "dirty": False}
     local = Path(__file__).resolve().parent.parent / "Saves"
@@ -479,10 +500,10 @@ def run_gui():
             try:
                 fn()
             except (SaveError, OSError, ValueError) as e:
-                messagebox.showerror("SaveDiver", str(e))
+                screen.ask(str(e), [("OK", None)])
         return call
 
-    slots = ttk.Treeview(root, columns=("saved", "day", "chapter", "gold"), height=5)
+    slots = ttk.Treeview(root, columns=("saved", "day", "chapter", "gold"), height=4 if big else 5)
     for col, text, width in (("#0", "Slot", 210), ("saved", "Saved", 150),
                              ("day", "In-game day", 120), ("chapter", "Chapter", 70),
                              ("gold", "Gold", 110)):
@@ -497,12 +518,17 @@ def run_gui():
         r, c = divmod(i, 2)
         ttk.Label(form, text=label).grid(row=r, column=c * 3, sticky="w", padx=4, pady=3)
         var = values[path] = tk.StringVar()
-        ttk.Entry(form, textvariable=var, width=16).grid(row=r, column=c * 3 + 1)
+        box = ttk.Entry(form, textvariable=var, width=16)
+        box.grid(row=r, column=c * 3 + 1)
+        box.bind("<<Edit>>", lambda e, a=(label, path, cap): edit_field(*a))
+        if big:  # no keyboard, so a tap opens the number pad
+            box.bind("<Button-1>", lambda e, a=(label, path, cap): root.after_idle(edit_field, *a))
         ttk.Button(form, text="Max", command=lambda v=var, m=cap: v.set(str(m))
                    ).grid(row=r, column=c * 3 + 2, padx=(2, 24))
 
     pathbar = ttk.Frame(root)
-    pathbar.pack(fill="x", padx=8, pady=(8, 0))
+    if not big:  # file dialogs and typed paths are for the desktop
+        pathbar.pack(fill="x", padx=8, pady=(8, 0))
     ttk.Label(pathbar, text="Import from path").pack(side="left", padx=4)
     path_text = tk.StringVar()
     path_box = ttk.Entry(pathbar, textvariable=path_text)
@@ -511,14 +537,19 @@ def run_gui():
     bar = ttk.Frame(root)
     bar.pack(side="bottom", fill="x", padx=8, pady=8)
     status = tk.StringVar(value="Pick a save above.")
-    ttk.Label(root, textvariable=status, wraplength=830).pack(side="bottom", fill="x", padx=8)
+    if big:
+        ttk.Label(root, style="Hint.TLabel", text="A  select     B  back     X  fish     Y  save browser     "
+                  "LB / RB  next section     Menu  write save").pack(side="bottom", padx=8, pady=(0, 8))
+        bar.pack_configure(pady=(8, 4))
+    ttk.Label(root, textvariable=status, wraplength=root.winfo_screenwidth() - 40 if big else 930
+              ).pack(side="bottom", fill="x", padx=8)
     body = ttk.Frame(root)
     body.pack(fill="both", expand=True, padx=8, pady=8)
     items = ttk.Treeview(body, columns=("group", "count", "max"))
     scroll = ttk.Scrollbar(body, command=items.yview)
     items.configure(yscrollcommand=scroll.set)
     scroll.pack(side="right", fill="y")
-    for col, text, width in (("#0", "Item (double-click to change)", 330),
+    for col, text, width in (("#0", "Item", 330),
                              ("group", "Type", 150), ("count", "Count", 80), ("max", "Max", 80)):
         items.heading(col, text=text)
         items.column(col, width=width)
@@ -533,6 +564,14 @@ def run_gui():
         for e, key, group, name, mx in sorted(items_in(state["data"], db), key=lambda r: r[2:4]):
             row = items.insert("", "end", text=name.replace("_", " "), values=(group, e[key], mx))
             state["rows"][row] = (e, key, name, mx)
+
+    def edit_field(label, path, cap):
+        if state["data"] is None or get_field(state["data"], path) is None:
+            return
+        text = values[path].get().strip().replace(",", "")
+        n = screen.ask_number(label, int(text) if text.isdecimal() else 0, cap)
+        if n is not None:
+            values[path].set(str(n))
 
     def commit_fields():
         if state["data"] is None:
@@ -577,9 +616,9 @@ def run_gui():
         _, name, paths = state["saves"][int(slots.selection()[0])]
         if paths == state["paths"]:
             return
-        if state["dirty"] and not messagebox.askyesno("SaveDiver", "Discard unsaved changes?"):
+        if state["dirty"] and not confirm("Discard unsaved changes?", "Discard"):
             old = [s[2] for s in state["saves"]].index(state["paths"])
-            slots.selection_set(str(old))
+            screen.select(slots, str(old))
             return
         data = decode(paths[0].read_bytes())
         state.update(paths=paths, data=data, dirty=False)
@@ -587,17 +626,17 @@ def run_gui():
         status.set(f"Loaded {name} ({len(paths)} "
                    f"{'copies' if len(paths) > 1 else 'copy'} will be updated).")
 
-    def edit_item(event):
-        row = items.identify_row(event.y)
+    def edit_item(row=None):
+        row = row or next(iter(items.selection()), None)
         if row not in state["rows"]:
-            return
+            raise SaveError("Pick an item in the list first.")
         entry, key, name, mx = state["rows"][row]
-        n = simpledialog.askinteger("Count", name.replace("_", " "), parent=root,
-                                    initialvalue=entry[key], minvalue=0, maxvalue=max(mx, entry[key]))
+        n = screen.ask_number(name.replace("_", " "), entry[key], max(mx, entry[key]))
         if n is not None:
             entry[key] = n
             state["dirty"] = True
             items.set(row, "count", n)
+            status.set("Changed in the editor. Not written yet.")
 
     def bulk(fn):
         def go():
@@ -612,11 +651,9 @@ def run_gui():
         commit_fields()
         fish, data = load_fish(), state["data"]
         stars = {k: fish_stars(data, k) for k in fish}
-        win = tk.Toplevel(root)
-        win.title("Fish collection")
-        win.transient(root)
-        ttk.Label(win, text="Select fish or whole areas, then choose stars. "
-                            "Shift or Ctrl selects several.").pack(anchor="w", padx=8, pady=6)
+        win = screen.open(lambda: leave())
+        ttk.Label(win, text="Pick fish, or an area for everything in it. Then choose stars.").pack(
+            anchor="w", padx=8, pady=6)
         foot = ttk.Frame(win)
         foot.pack(side="bottom", fill="x", padx=8, pady=8)
         body = ttk.Frame(win)
@@ -647,10 +684,40 @@ def run_gui():
                     stars[k] = n
             redraw()
 
+        def tap(row, shift):
+            """Tapping fish picks several. Tapping an area picks all of it and opens it."""
+            if tree.get_children(row):
+                on = row in tree.selection()
+                tree.item(row, open=not on or not tree.item(row, "open"))
+                tree.selection_set(() if on else row)
+            else:
+                rows = screen.rows(tree)
+                if shift and tree.focus() in rows:
+                    a, b = sorted((rows.index(tree.focus()), rows.index(row)))
+                    tree.selection_add([k for k in rows[a:b + 1] if k in fish])
+                else:
+                    tree.selection_toggle(row)
+                tree.selection_remove([k for k in tree.selection() if k not in fish])
+            tree.focus(row)
+
+        def activate(row):
+            """A steps one fish through its stars, or opens an area."""
+            if row in fish:
+                stars[row] = (stars[row] + 1) % 4
+                redraw()
+            else:
+                tree.item(row, open=not tree.item(row, "open"))
+
+        def leave():
+            if any(n != fish_stars(data, k) for k, n in stars.items()) and not confirm(
+                    "Leave without keeping your fish changes?", "Leave"):
+                return
+            screen.close(win)
+
         def copy_from():
-            name = kde_picker("open", state["folder"], "*.sav *.json|Saves", win.winfo_id())
+            name = kde_picker("open", state["folder"], "*.sav *.json|Saves", root.winfo_id())
             if name is None:
-                name = filedialog.askopenfilename(parent=win, initialdir=state["folder"],
+                name = filedialog.askopenfilename(initialdir=state["folder"],
                                                   filetypes=[("Saves", "*.sav *.json")])
             if name:
                 other = read_file(Path(name))
@@ -662,29 +729,29 @@ def run_gui():
                 set_fish(data, fish, stars)
                 state["dirty"] = True
                 status.set("Fish changed in the editor. Not written yet.")
-            win.destroy()
+            screen.close(win)
 
         for n, text in enumerate(("Not caught", "\u2605", "\u2605\u2605", "\u2605\u2605\u2605")):
             ttk.Button(foot, text=text, command=lambda n=n: choose(n)).pack(side="left", padx=1)
         ttk.Button(foot, text="OK", command=done).pack(side="right")
-        ttk.Button(foot, text="Copy from save...", command=guarded(copy_from)).pack(side="right", padx=4)
+        ttk.Button(foot, text="Cancel", command=leave).pack(side="right", padx=4)
+        if not big:
+            ttk.Button(foot, text="Copy from save...", command=guarded(copy_from)).pack(side="right")
         redraw()
-        fit(win, 560, 640)
-        win.grab_set()
-        return win
+        screen.add_tree(tree, activate, tap)
+        tree.focus_set()
+        screen.move_row(tree, 0)
 
     def browse_saves():
-        win = tk.Toplevel(root)
-        win.title("Save browser")
-        win.transient(root)
+        win = screen.open(lambda: screen.close(win))
         foot = ttk.Frame(win)
         foot.pack(side="bottom", fill="x", padx=8, pady=8)
         about = tk.StringVar(value="Pick a save to see what's in it.")
         # A fixed height, so the list doesn't jump as the text changes
-        info = ttk.Frame(win, height=font.nametofont("TkDefaultFont").metrics("linespace") * 5)
+        info = ttk.Frame(win, height=line * 5)
         info.pack(side="bottom", fill="x", padx=12, pady=4)
         info.pack_propagate(False)
-        ttk.Label(info, textvariable=about, wraplength=720, justify="left").pack(anchor="nw")
+        ttk.Label(info, textvariable=about, wraplength=900, justify="left").pack(anchor="nw")
         body = ttk.Frame(win)
         body.pack(fill="both", expand=True, padx=8, pady=(8, 0))
         tree = ttk.Treeview(body, columns=("day", "chapter", "gold", "fish"), selectmode="browse")
@@ -722,24 +789,24 @@ def run_gui():
             save = chosen()
             if not save or not state["paths"]:
                 return
-            if state["dirty"] and not messagebox.askyesno("SaveDiver", "Discard unsaved changes?", parent=win):
+            if state["dirty"] and not confirm("Discard unsaved changes?", "Discard"):
                 return
             state.update(data=read_file(save[0]), dirty=True)
             show()
             status.set(f"Loaded \u201c{save[1]}\u201d into {slot}. Not written yet.")
-            win.destroy()
+            screen.close(win)
 
         slot = next((slot_label(s[1]) for s in state["saves"] if s[2] == state["paths"]), None)
         load = ttk.Button(foot, text=f"Load into {slot}" if slot else "Pick a slot in the main window first",
                           command=guarded(load_save))
         load.pack(side="right")
-        ttk.Button(foot, text="Close", command=win.destroy).pack(side="right", padx=4)
+        ttk.Button(foot, text="Close", command=lambda: screen.close(win)).pack(side="right", padx=4)
         tree.bind("<<TreeviewSelect>>", show_about)
-        tree.bind("<Double-1>", guarded(load_save))
+        screen.add_tree(tree, lambda row: guarded(load_save)() if row in found
+                        else tree.item(row, open=not tree.item(row, "open")))
         show_about()
-        fit(win, 780, 600)
-        win.grab_set()
-        return win
+        tree.focus_set()
+        screen.move_row(tree, 0)
 
     def import_path(path):
         commit_fields()
@@ -783,9 +850,10 @@ def run_gui():
         account, name = next(s[:2] for s in state["saves"] if s[2] == paths)
         auto = slot_paths(state["saves"], account, CONTINUE_SLOT)
         if auto and slot_label(name) != CONTINUE_SLOT:
-            answer = messagebox.askyesnocancel("SaveDiver", (
+            answer = screen.ask(
                 f"Continue on the title screen may open {CONTINUE_SLOT}, not {slot_label(name)}.\n\n"
-                f"Replace {CONTINUE_SLOT} with this save too? The old one is backed up."))
+                f"Replace {CONTINUE_SLOT} with this save too? The old one is backed up.",
+                [("Cancel", None), (f"Only {slot_label(name)}", False), ("Replace both", True)])
             if answer is None:
                 return
             if answer:
@@ -796,29 +864,46 @@ def run_gui():
         refresh()
         status.set(f"Saved. {note}Backup: {folder}")
 
-    def close():
+    def close(always_ask=False):
+        if screen.pages:  # closing the window backs out of a question first
+            return screen.back()
         try:
             commit_fields()
         except SaveError:
             pass
-        if not state["dirty"] or messagebox.askyesno("SaveDiver", "Quit without saving?"):
+        if state["dirty"]:
+            leave = confirm("Quit without saving?", "Quit")
+        else:
+            leave = not always_ask or confirm("Quit SaveDiver?", "Quit")
+        if leave:
             root.destroy()
 
-    for text, cmd in (("Max owned ingredients", bulk(max_owned)),
+    for text, cmd in (("Change count...", guarded(edit_item)),
+                      ("Max owned ingredients", bulk(max_owned)),
                       ("Add all ingredients", bulk(add_all)),
                       ("Fish...", guarded(edit_fish)),
-                      ("Save browser...", guarded(browse_saves)),
-                      ("Export JSON...", guarded(export_file))):
+                      ("Save browser...", guarded(browse_saves))):
         ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
     ttk.Button(bar, text="Write save", command=guarded(write)).pack(side="right")
     ttk.Button(pathbar, text="Import", command=guarded(import_pasted)).pack(side="left", padx=2)
     ttk.Button(pathbar, text="Browse...", command=guarded(browse)).pack(side="left")
+    ttk.Button(pathbar, text="Export JSON...", command=guarded(export_file)).pack(side="left", padx=(2, 0))
     path_box.bind("<Return>", guarded(import_pasted))
     slots.bind("<<TreeviewSelect>>", guarded(pick))
-    items.bind("<Double-1>", edit_item)
+    screen.add_tree(slots, lambda row: items.focus_set())
+    screen.add_tree(items, lambda row: guarded(lambda: edit_item(row))())
+    screen.on_pad = {"x": guarded(edit_fish), "y": guarded(browse_saves), "start": guarded(write)}
+    screen.on_back = lambda: root.after_idle(close, True)
     root.protocol("WM_DELETE_WINDOW", close)
-    fit(root, 860, 740)
+    if big:
+        root.geometry(f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}+0+0")
+        root.attributes("-fullscreen", True)
+    else:  # wider if the text needs it, but never bigger than the screen
+        root.update_idletasks()
+        root.geometry(f"{min(max(860, root.winfo_reqwidth()), root.winfo_screenwidth())}"
+                      f"x{min(740, root.winfo_screenheight() - 60)}")
     refresh()
+    slots.focus_set()
     return root
 
 
@@ -846,6 +931,43 @@ def install(file, slot=None):
     print(f"Backup: {folder}")
 
 
+# --- Start menu and Steam ---
+
+def add_to_menu():
+    """Write a start menu entry for this copy of SaveDiver. Returns its path."""
+    here = Path(__file__).resolve()
+    if WINDOWS:
+        raise SaveError("This only works on Linux.")
+    if any(c in str(here) for c in '"`$\\%\n'):
+        raise SaveError(f"Move SaveDiver to a folder with a simpler name first: {here.parent}")
+    entry = Path.home() / ".local/share/applications/savediver.desktop"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text("[Desktop Entry]\nType=Application\nName=SaveDiver\n"
+                     "Comment=Save editor for Dave the Diver\n"
+                     f'Exec=/usr/bin/env python3 "{here}"\n'
+                     f"Icon={here.parent / 'icon.png'}\n"
+                     "Terminal=false\nCategories=Game;\n", "utf-8")
+    entry.chmod(0o755)
+    return entry
+
+
+def in_steam():
+    return any(b"SaveDiver\0" in f.read_bytes() for root in steam_roots()
+               for f in root.glob("userdata/*/config/shortcuts.vdf"))
+
+
+def add_to_steam():
+    entry = add_to_menu()
+    print(f"Added to the start menu: {entry}")
+    if in_steam():
+        print("SaveDiver is already in Steam.")
+    elif not shutil.which("steamos-add-to-steam"):
+        raise SaveError("This isn't SteamOS. In Steam, use Games > Add a Non-Steam Game and pick SaveDiver.")
+    else:
+        subprocess.run(["steamos-add-to-steam", str(entry)], check=True, timeout=30)
+        print("Added to Steam, under Non-Steam.")
+
+
 def main():
     if sys.argv[1:] == ["--list"]:
         for account, name, paths in find_saves():
@@ -858,6 +980,16 @@ def main():
             install(*sys.argv[2:])
         except (SaveError, OSError, ValueError) as e:
             sys.exit(f"Not installed: {e}")
+    elif sys.argv[1:] in (["--add-to-menu"], ["--add-to-steam"]):
+        try:
+            if sys.argv[1] == "--add-to-steam":
+                add_to_steam()
+            else:
+                print(f"Added to the start menu: {add_to_menu()}")
+        except (SaveError, OSError, subprocess.SubprocessError) as e:
+            sys.exit(str(e))
+    elif sys.argv[1:] == ["--big"]:
+        run_gui(big=True).mainloop()
     elif len(sys.argv) > 1:
         print(__doc__)
     else:

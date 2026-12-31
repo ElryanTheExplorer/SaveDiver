@@ -35,7 +35,7 @@ jobs:
           version="${INPUT_VERSION_TEXT:-${TAG#savediver-v}}"
           [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Bad version: $version"; exit 1; }
           mkdir -p out/SaveDiver/savediver
-          cp savediver/savediver.py savediver/fish.json out/SaveDiver/savediver/
+          cp savediver/savediver.py savediver/controls.py savediver/fish.json savediver/icon.png out/SaveDiver/savediver/
           cp savediver/README.txt embedded_sql.h LICENSE out/SaveDiver/
           cp -r story-saves out/SaveDiver/
           python3 out/SaveDiver/savediver/savediver.py --help > /dev/null

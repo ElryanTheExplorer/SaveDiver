@@ -13,6 +13,14 @@ python3 SaveDiver/savediver/savediver.py
 
 Based on [DaveSaveEd](https://github.com/FNGarvin/DaveSaveEd) by FNGarvin, which has a ready-made Windows program. See [Credits](#credits).
 
+To open it from the start menu and from Steam (including Game Mode) on a Steam Deck, run this once:
+
+```bash
+python3 SaveDiver/savediver/savediver.py --add-to-steam
+```
+
+On other Linux systems, `--add-to-menu` adds just the start menu entry. Run it again if you move the folder.
+
 Quit the game first, pick a slot, make changes, then press **Write save**.
 
 | Save browser | Fish collection |
@@ -23,6 +31,19 @@ Quit the game first, pick a slot, make changes, then press **Write save**.
 * **Fish collection:** choose which fish are caught and with how many stars, by fish or by area, or copy the collection from another save.
 * **Save browser:** load one of the included story-point saves, or restore one of your backups. It shows the in-game day, chapter, gold and fish caught for each.
 * **Import and export:** paste a path or browse for a `.sav` or `.json` to load into a slot, or export a slot as JSON.
+* **Steam Deck:** in Game Mode it opens full screen with large buttons, a number pad, and touch and controller support. Try it on the desktop with `--big`.
+
+  | Control | Does |
+  |---|---|
+  | D-pad or left stick | Move |
+  | Right stick | Scroll a list |
+  | A / B | Select / back |
+  | X / Y | Fish / save browser |
+  | LB / RB | Previous / next section |
+  | Menu | Write save |
+
+  ![SaveDiver in Game Mode](screenshots/5-game-mode.png)
+
 * **Install from the command line:** `savediver.py --install FILE [SLOT]`. With no slot it uses Manual 1 and Autosave 1, because Continue may open the autosave.
 * **Steam Cloud:** the game keeps a second copy of each save in Steam's `userdata/<id>/1868140/remote` folder. With Steam Cloud on, it copies that one over the `SteamSData` file before loading, which undoes edits made only there. SaveDiver writes both copies.
 * **Backups:** both copies are saved to `~/.local/share/savediver/backups` before every write.
@@ -33,6 +54,7 @@ Quit the game first, pick a slot, make changes, then press **Write save**.
 | Story-point saves | Checked against the game's data files, **not yet played in-game** |
 | Fish collection window | Tested on copies of real saves, **not yet checked in-game** |
 | Editing Jungle DLC items | Fixed DLC ID (14252301, where DaveSaveEd uses 14250001), **not yet checked in-game** |
+| Steam Deck controller, touch and Game Mode | Tested with simulated input at 1280x800, **not yet on the real controls** |
 | Windows | **Untested on a real PC.** Needs Python 3 installed |
 
 Keep your own backup as well.

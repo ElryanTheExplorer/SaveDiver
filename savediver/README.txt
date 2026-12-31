@@ -12,6 +12,7 @@ WHAT IT DOES
 - Updates Steam's copy too, so Steam Cloud doesn't undo your edits
 - Backs up your save before every change
 - Follows your system's dark or light mode
+- Steam Deck Game Mode: touch, controller and an on-screen number pad
 
 HOW TO RUN
 1. Extract the whole folder. Keep the files together.
@@ -20,6 +21,13 @@ HOW TO RUN
      python3 savediver/savediver.py
    Windows (UNTESTED): install Python 3 from python.org, then run
      python savediver\savediver.py
+
+TO OPEN IT FROM THE START MENU AND STEAM (Steam Deck), run this once:
+     python3 savediver/savediver.py --add-to-steam
+   It then works in Game Mode with touch and the controller:
+   D-pad/left stick moves, A selects, B goes back, X fish, Y save browser,
+   LB/RB next section, Menu writes the save. Other Linux: --add-to-menu
+   Run it again if you move the folder.
 
 Pick a slot, make changes, then press "Write save".
 STORY-POINT SAVES (press "Save browser...")
@@ -36,7 +44,7 @@ Every write first backs up the old save to .local/share/savediver/backups
 in your home folder. Keep your own backup too.
 
 UNTESTED: the story-point saves in-game; Windows on a real PC; fish
-collection and Jungle item edits in-game.
+collection and Jungle item edits in-game; Game Mode on a real Steam Deck.
 
 REQUIRES: Python 3 with tkinter (already on SteamOS).
 Please report problems on the GitHub page above.
