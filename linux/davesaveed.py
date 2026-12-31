@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Linux / Steam Deck port of DaveSaveEd (https://github.com/FNGarvin/DaveSaveEd).
+"""Native Linux / Steam Deck (and Windows) port of DaveSaveEd (https://github.com/FNGarvin/DaveSaveEd).
 
 Needs only Python 3 with tkinter. Item data comes from ../embedded_sql.h.
 
@@ -16,9 +16,11 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import zlib
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 APP = "1868140"
 KEY = b"GameData"
@@ -26,8 +28,9 @@ MAX_CURRENCY = 999_999_999
 JUNGLE_DLC = 14250001
 DLC_IDS = {1: 14252001, 3: 14252201, 4: JUNGLE_DLC, 5: 14252401}
 SAVE_RE = re.compile(r"^(m_|e_)?GameSave_\d+_GD\.sav$")
-PREFIX_SAVES = ("pfx/drive_c/users/steamuser/AppData/LocalLow/nexon/"
-                "DAVE THE DIVER/SteamSData")
+WINDOWS = os.name == "nt"
+LOCAL_SAVES = "AppData/LocalLow/nexon/DAVE THE DIVER/SteamSData"
+PREFIX_SAVES = "pfx/drive_c/users/steamuser/" + LOCAL_SAVES
 BACKUPS = Path.home() / ".local/share/davesaveed/backups"
 
 FIELDS = [
@@ -73,7 +76,21 @@ def decode(raw):
 
 # --- Finding and writing saves ---
 
+def windows_steam_root():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            return Path(winreg.QueryValueEx(key, "SteamPath")[0])
+    except OSError:
+        return Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Steam"
+
+
 def steam_roots():
+    if WINDOWS:
+        root = windows_steam_root()
+        if root.is_dir():
+            yield root
+        return
     seen = set()
     for p in (".local/share/Steam", ".steam/steam",
               ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
@@ -93,22 +110,43 @@ def libraries(root):
 
 def find_saves():
     """Return [(account, filename, [paths])], Steam's copy first, newest save first."""
-    found = {}
+    steam, game = [], []
     for root in steam_roots():
-        dirs = list(root.glob(f"userdata/*/{APP}/remote"))
-        for lib in libraries(root):
-            dirs += (lib / "steamapps/compatdata" / APP / PREFIX_SAVES).glob("*")
-        for d in dirs:
-            account = d.parent.parent.name if d.name == "remote" else d.name
-            if account.isdigit() and d.is_dir():
-                for f in d.iterdir():
-                    if SAVE_RE.match(f.name):
-                        found.setdefault((account, f.name), []).append(f)
+        steam += root.glob(f"userdata/*/{APP}/remote")
+        if not WINDOWS:
+            for lib in libraries(root):
+                game += (lib / "steamapps/compatdata" / APP / PREFIX_SAVES).glob("*")
+    if WINDOWS:
+        game += (Path.home() / LOCAL_SAVES).glob("*")
+    found = {}
+    for d in steam + game:
+        account = d.parent.parent.name if d.name == "remote" else d.name
+        if account.isdigit() and d.is_dir():
+            for f in d.iterdir():
+                if SAVE_RE.match(f.name):
+                    found.setdefault((account, f.name), []).append(f)
     saves = [(a, n, paths) for (a, n), paths in found.items()]
     return sorted(saves, key=lambda s: s[2][0].stat().st_mtime, reverse=True)
 
 
+def clean_path(text):
+    """Accept a pasted path: quoted, file:// link, ~, or with shell-escaped spaces."""
+    text = text.strip().strip("\"'")
+    if text.startswith("file://"):
+        text = unquote(urlparse(text).path)
+        if WINDOWS:
+            text = text.lstrip("/")
+    path = Path(text).expanduser()
+    if not WINDOWS and not path.exists():
+        path = Path(re.sub(r"\\(.)", r"\1", text)).expanduser()
+    return path
+
+
 def game_running():
+    if WINDOWS:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq DaveTheDiver.exe"],
+                             capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        return b"DaveTheDiver.exe" in out
     for p in Path("/proc").glob("[0-9]*/cmdline"):
         try:
             if b"DaveTheDiver.exe" in p.read_bytes():
@@ -144,7 +182,7 @@ def write_save(paths, data):
 # --- Editing ---
 
 def load_items():
-    text = (Path(__file__).resolve().parent.parent / "embedded_sql.h").read_text()
+    text = (Path(__file__).resolve().parent.parent / "embedded_sql.h").read_text("utf-8")
     start = text.index("{", text.index("embedded_sql_compressed[]"))
     body = text[start:text.index("}", start)]
     blob = bytes(int(h, 16) for h in re.findall(r"0x([0-9a-fA-F]{2})", body))
@@ -246,15 +284,29 @@ def slot_label(name):
 
 # --- Window ---
 
+def kde_picker(mode, start, pattern, parent):
+    """Ask with KDE's own file dialog. Returns a path, "" if cancelled, None if unavailable."""
+    if not shutil.which("kdialog"):
+        return None
+    p = subprocess.run(["kdialog", "--title", "DaveSaveEd", "--attach", str(parent),
+                        f"--get{mode}filename", str(start), pattern],
+                       capture_output=True, text=True)
+    if p.returncode == 0:
+        return p.stdout.strip()
+    return "" if p.returncode == 1 else None
+
+
 def run_gui():
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
     db = load_items()
     root = tk.Tk()
-    root.title("DaveSaveEd (Linux)")
+    root.title("DaveSaveEd")
     root.geometry("860x680")
     state = {"saves": [], "paths": None, "data": None, "rows": {}, "dirty": False}
+    local = Path(__file__).resolve().parent.parent / "Saves"
+    state["folder"] = local if local.is_dir() else Path.home()
 
     def guarded(fn):
         def call(*_):
@@ -282,6 +334,13 @@ def run_gui():
         ttk.Entry(form, textvariable=var, width=16).grid(row=r, column=c * 3 + 1)
         ttk.Button(form, text="Max", command=lambda v=var, m=cap: v.set(str(m))
                    ).grid(row=r, column=c * 3 + 2, padx=(2, 24))
+
+    pathbar = ttk.Frame(root)
+    pathbar.pack(fill="x", padx=8, pady=(8, 0))
+    ttk.Label(pathbar, text="Import from path").pack(side="left", padx=4)
+    path_text = tk.StringVar()
+    path_box = ttk.Entry(pathbar, textvariable=path_text)
+    path_box.pack(side="left", fill="x", expand=True)
 
     bar = ttk.Frame(root)
     bar.pack(side="bottom", fill="x", padx=8, pady=8)
@@ -378,26 +437,46 @@ def run_gui():
             status.set("Changed in the editor. Not written yet.")
         return guarded(go)
 
-    def import_file():
+    def import_path(path):
         commit_fields()
-        name = filedialog.askopenfilename(filetypes=[("Saves", "*.sav *.json")])
-        if not name:
-            return
-        raw = Path(name).read_bytes()
-        if name.endswith(".json"):
+        if path.is_dir():
+            state["folder"] = path
+            return browse()
+        if not path.is_file():
+            raise SaveError(f"No file at {path}")
+        raw = path.read_bytes()
+        if path.suffix.lower() == ".json":
             data = json.loads(raw)
             if not isinstance(data, dict) or "PlayerInfo" not in data:
                 raise SaveError("This file has no player data in it.")
         else:
             data = decode(raw)
-        state.update(data=data, dirty=True)
+        state.update(data=data, dirty=True, folder=path.parent)
         show()
-        status.set(f"Imported {Path(name).name} into this slot. Not written yet.")
+        status.set(f"Imported {path.name} into this slot. Not written yet.")
+
+    def import_pasted():
+        if path_text.get().strip():
+            import_path(clean_path(path_text.get()))
+
+    def browse():
+        commit_fields()
+        name = kde_picker("open", state["folder"], "*.sav *.json|Saves", root.winfo_id())
+        if name is None:
+            name = filedialog.askopenfilename(initialdir=state["folder"],
+                                              filetypes=[("Saves", "*.sav *.json")])
+        if name:
+            path_text.set(name)
+            import_path(Path(name))
 
     def export_file():
         commit_fields()
-        name = filedialog.asksaveasfilename(defaultextension=".json", initialfile="save.json")
+        name = kde_picker("save", state["folder"] / "save.json", "*.json|JSON", root.winfo_id())
+        if name is None:
+            name = filedialog.asksaveasfilename(defaultextension=".json", initialfile="save.json",
+                                                initialdir=state["folder"])
         if name:
+            state["folder"] = Path(name).parent
             Path(name).write_text(json.dumps(state["data"], indent=2, ensure_ascii=False), "utf-8")
 
     def write():
@@ -416,9 +495,12 @@ def run_gui():
 
     for text, cmd in (("Max owned ingredients", bulk(max_owned)),
                       ("Add all ingredients", bulk(add_all)),
-                      ("Import...", guarded(import_file)), ("Export JSON...", guarded(export_file))):
+                      ("Export JSON...", guarded(export_file))):
         ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
     ttk.Button(bar, text="Write save", command=guarded(write)).pack(side="right")
+    ttk.Button(pathbar, text="Import", command=guarded(import_pasted)).pack(side="left", padx=2)
+    ttk.Button(pathbar, text="Browse...", command=guarded(browse)).pack(side="left")
+    path_box.bind("<Return>", guarded(import_pasted))
     slots.bind("<<TreeviewSelect>>", guarded(pick))
     items.bind("<Double-1>", edit_item)
     root.protocol("WM_DELETE_WINDOW", close)

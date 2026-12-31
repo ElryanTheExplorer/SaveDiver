@@ -23,9 +23,9 @@ python3 DaveSaveEd/linux/davesaveed.py
 
 * **Steam Cloud:** the game keeps a second copy of each save in Steam's `userdata/<id>/1868140/remote` folder. With Steam Cloud on, it copies that one over the `SteamSData` file before loading, which undoes edits made only there. This port writes both copies.
 * **Backups:** both copies are saved to `~/.local/share/davesaveed/backups` before every write.
-* **Import and export:** load a `.sav` or `.json` into a slot, or export a slot as JSON.
+* **Import and export:** paste a path or browse for a `.sav` or `.json` to load into a slot, or export a slot as JSON.
 
-Status: tested on copies of real saves, but not yet confirmed in-game. Keep your own backup.
+Status: an imported save has been confirmed working in-game on a Steam Deck. Windows support is included but not yet tested on a real PC. Keep your own backup.
 
 ## Disclaimer
 
