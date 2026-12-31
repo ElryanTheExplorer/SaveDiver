@@ -376,31 +376,61 @@ def save_details(data):
 
 # --- Window ---
 
-BG, FIELD, BUTTON, HOVER = "#1b2028", "#12161c", "#2b3340", "#3a4556"
-TEXT, DIM, SELECT, EDGE = "#e4e9f0", "#7d8896", "#1f6f8b", "#39424f"
+THEMES = {
+    "dark": dict(bg="#1b2028", field="#12161c", button="#2b3340", hover="#3a4556", text="#e4e9f0",
+                 dim="#7d8896", edge="#39424f", select="#1f6f8b"),
+    "light": dict(bg="#eef1f5", field="#ffffff", button="#dde3ea", hover="#cbd4de", text="#1b2028",
+                  dim="#7d8896", edge="#b4bfcb", select="#1f6f8b"),
+}
 
 
-def dark_theme(root, ttk, rowheight):
-    root.configure(bg=BG)
+def system_theme():
+    """"dark" or "light" as set in the system, or None if it doesn't say."""
+    if WINDOWS:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                return "light" if winreg.QueryValueEx(key, "AppsUseLightTheme")[0] else "dark"
+        except OSError:
+            return None
+    try:
+        out = subprocess.run(["dbus-send", "--session", "--print-reply=literal", "--reply-timeout=1000",
+                              "--dest=org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                              "org.freedesktop.portal.Settings.Read",
+                              "string:org.freedesktop.appearance", "string:color-scheme"],
+                             capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"uint32 (\d)", out)  # 1 = dark, 2 = light, 0 = no preference
+    return ("dark" if found[1] == "1" else "light") if found else None
+
+
+def apply_theme(root, ttk, name, rowheight):
+    c = THEMES[name]
+    bg, button, text, edge, select = c["bg"], c["button"], c["text"], c["edge"], c["select"]
+    for win in [root, *(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")]:
+        win.configure(bg=bg)
     # The plain Tk widgets used by the number box and message boxes
-    for key, value in (("background", BG), ("foreground", TEXT), ("activeBackground", HOVER),
-                       ("activeForeground", TEXT), ("highlightBackground", BG),
-                       ("Button.background", BUTTON), ("Entry.background", FIELD),
-                       ("Entry.insertBackground", TEXT), ("selectBackground", SELECT),
-                       ("selectForeground", TEXT)):
+    for key, value in (("background", bg), ("foreground", text), ("activeBackground", c["hover"]),
+                       ("activeForeground", text), ("highlightBackground", bg),
+                       ("Button.background", button), ("Entry.background", c["field"]),
+                       ("Entry.insertBackground", text), ("selectBackground", select),
+                       ("selectForeground", "#ffffff")):
         root.option_add(f"*{key}", value)
     style = ttk.Style(root)
     style.theme_use("clam")
-    style.configure(".", background=BG, foreground=TEXT, fieldbackground=FIELD, bordercolor=EDGE,
-                    lightcolor=EDGE, darkcolor=EDGE, troughcolor=FIELD, arrowcolor=TEXT,
-                    insertcolor=TEXT, selectbackground=SELECT, selectforeground=TEXT, focuscolor=SELECT)
-    style.configure("TButton", background=BUTTON, padding=5)
-    style.configure("TScrollbar", background=BUTTON)
-    style.configure("Treeview", background=FIELD, rowheight=rowheight)
-    style.configure("Treeview.Heading", background=BUTTON, padding=4)
-    for name in ("TButton", "TScrollbar", "Treeview.Heading"):
-        style.map(name, background=[("disabled", BG), ("active", HOVER)], foreground=[("disabled", DIM)])
-    style.map("Treeview", background=[("selected", SELECT)], foreground=[("selected", TEXT)])
+    style.configure(".", background=bg, foreground=text, fieldbackground=c["field"], bordercolor=edge,
+                    lightcolor=edge, darkcolor=edge, troughcolor=c["field"], arrowcolor=text,
+                    insertcolor=text, selectbackground=select, selectforeground="#ffffff", focuscolor=select)
+    style.configure("TButton", background=button, padding=5)
+    style.configure("TScrollbar", background=button)
+    style.configure("Treeview", background=c["field"], rowheight=rowheight)
+    style.configure("Treeview.Heading", background=button, padding=4)
+    for widget in ("TButton", "TScrollbar", "Treeview.Heading"):
+        style.map(widget, background=[("disabled", bg), ("active", c["hover"])],
+                  foreground=[("disabled", c["dim"])])
+    style.map("Treeview", background=[("selected", select)], foreground=[("selected", "#ffffff")])
 
 
 def kde_picker(mode, start, pattern, parent):
@@ -423,7 +453,17 @@ def run_gui():
     root = tk.Tk()
     root.title("SaveDiver")
     # Tk's fixed row height cuts letters off with larger system fonts.
-    dark_theme(root, ttk, font.nametofont("TkDefaultFont").metrics("linespace") + 4)
+    rowheight = font.nametofont("TkDefaultFont").metrics("linespace") + 4
+
+    def follow_system(current=None):
+        found = system_theme()
+        name = found or current or "dark"
+        if name != current:
+            apply_theme(root, ttk, name, rowheight)
+        if found:  # keep up if the system changes while SaveDiver is open
+            root.after(3000, follow_system, name)
+
+    follow_system()
 
     def fit(win, width, height):
         """Open at this size, or wider if the text needs it."""

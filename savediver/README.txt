@@ -11,6 +11,7 @@ WHAT IT DOES
 - Import and export whole saves
 - Updates Steam's copy too, so Steam Cloud doesn't undo your edits
 - Backs up your save before every change
+- Follows your system's dark or light mode
 
 HOW TO RUN
 1. Extract the whole folder. Keep the files together.

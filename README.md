@@ -49,11 +49,12 @@ They don't have everything unlocked: gear, money and fish are roughly what you'd
 
 ## Light and dark
 
-SaveDiver is dark now. The light version is the older look, not a setting.
+SaveDiver follows your system's light or dark setting, and changes with it while open. If the system doesn't say, it's dark.
 
 | Light | Dark |
 |---|---|
 | ![Main window, light](screenshots/1-main-window-light.png) | ![Main window, dark](screenshots/1-main-window.png) |
+| ![Save browser, light](screenshots/2-save-browser-light.png) | ![Save browser, dark](screenshots/2-save-browser.png) |
 | ![Fish window, light](screenshots/3-fish-stars-light.png) | ![Fish window, dark](screenshots/3-fish-stars.png) |
 
 ## Credits
