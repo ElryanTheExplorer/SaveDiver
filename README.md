@@ -2,6 +2,8 @@
 
 A save editor for Dave the Diver that runs natively on Linux and Steam Deck. It needs only Python 3 with tkinter (already on SteamOS), so there is no Proton or build step.
 
+![SaveDiver's main window](screenshots/1-main-window.png)
+
 Based on [DaveSaveEd](https://github.com/FNGarvin/DaveSaveEd) by FNGarvin, which has a ready-made Windows program. See [Credits](#credits).
 
 ```bash
@@ -10,6 +12,10 @@ python3 SaveDiver/savediver/savediver.py
 ```
 
 Quit the game first, pick a slot, make changes, then press **Write save**.
+
+| Save browser | Fish collection |
+|---|---|
+| ![Save browser with story points and backups](screenshots/2-save-browser.png) | ![Choosing fish and stars](screenshots/3-fish-stars.png) |
 
 * **Edit:** gold, bei, Artisan's Flame, followers, and item counts.
 * **Fish collection:** choose which fish are caught and with how many stars, by fish or by area, or copy the collection from another save.
