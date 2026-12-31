@@ -4,12 +4,14 @@ A save editor for Dave the Diver that runs natively on Linux and Steam Deck. It 
 
 ![SaveDiver's main window](screenshots/1-main-window.png)
 
-Based on [DaveSaveEd](https://github.com/FNGarvin/DaveSaveEd) by FNGarvin, which has a ready-made Windows program. See [Credits](#credits).
+**Download:** [SaveDiver on Nexus Mods](https://www.nexusmods.com/davethediver/mods/93), or clone this repository:
 
 ```bash
 git clone https://github.com/ElryanTheExplorer/SaveDiver.git
 python3 SaveDiver/savediver/savediver.py
 ```
+
+Based on [DaveSaveEd](https://github.com/FNGarvin/DaveSaveEd) by FNGarvin, which has a ready-made Windows program. See [Credits](#credits).
 
 Quit the game first, pick a slot, make changes, then press **Write save**.
 
