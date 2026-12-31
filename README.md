@@ -12,6 +12,21 @@ The easiest way to use DaveSaveEd is to download the pre-compiled executable.
 
   * *(Note: The link above will automatically redirect to the latest available release. Look for the `.zip` file under the "Assets" section of the release.)*
 
+## Linux / Steam Deck (this fork)
+
+This fork adds [`linux/davesaveed.py`](linux/davesaveed.py), a native port of the editor. It needs only Python 3 with tkinter (already on SteamOS), so there is no Proton or build step:
+
+```bash
+git clone https://github.com/ElryanTheExplorer/DaveSaveEd.git
+python3 DaveSaveEd/linux/davesaveed.py
+```
+
+* **Steam Cloud:** the game keeps a second copy of each save in Steam's `userdata/<id>/1868140/remote` folder. With Steam Cloud on, it copies that one over the `SteamSData` file before loading, which undoes edits made only there. This port writes both copies.
+* **Backups:** both copies are saved to `~/.local/share/davesaveed/backups` before every write.
+* **Import and export:** load a `.sav` or `.json` into a slot, or export a slot as JSON.
+
+Status: tested on copies of real saves, but not yet confirmed in-game. Keep your own backup.
+
 ## Disclaimer
 
 **This project and its creators are not affiliated with Mintrocket, Nexon, or any other entities associated with the game _Dave the Diver_. This is an independent fan-made tool and is not officially supported or endorsed.**

@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Native Linux / Steam Deck port of DaveSaveEd (https://github.com/FNGarvin/DaveSaveEd).
+
+Needs only Python 3 with tkinter. Item data comes from ../embedded_sql.h.
+
+The game keeps each save twice: in its Proton prefix (SteamSData) and in Steam's
+cloud folder (userdata/<id>/1868140/remote). With Steam Cloud on, it copies the
+Steam one over the other before loading, so this editor always writes both.
+
+  davesaveed.py          open the editor
+  davesaveed.py --list   print the saves it can find
+"""
+import datetime
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import zlib
+from pathlib import Path
+
+APP = "1868140"
+KEY = b"GameData"
+MAX_CURRENCY = 999_999_999
+JUNGLE_DLC = 14250001
+DLC_IDS = {1: 14252001, 3: 14252201, 4: JUNGLE_DLC, 5: 14252401}
+SAVE_RE = re.compile(r"^(m_|e_)?GameSave_\d+_GD\.sav$")
+PREFIX_SAVES = ("pfx/drive_c/users/steamuser/AppData/LocalLow/nexon/"
+                "DAVE THE DIVER/SteamSData")
+BACKUPS = Path.home() / ".local/share/davesaveed/backups"
+
+FIELDS = [
+    ("Gold", ("PlayerInfo", "m_Gold"), MAX_CURRENCY),
+    ("Bei", ("PlayerInfo", "m_Bei"), MAX_CURRENCY),
+    ("Artisan's Flame", ("PlayerInfo", "m_ChefFlame"), 999_999),
+    ("Followers", ("SNSInfo", "m_Follow_Count"), 99_999),
+    ("Jungle Gold", ("JDLCContents", "junglePlayerInfoSave", "jungleGold"), MAX_CURRENCY),
+    ("Jungle Flame", ("JDLCContents", "junglePlayerInfoSave", "jungleChefFlame"), 999_999),
+]
+
+
+class SaveError(Exception):
+    pass
+
+
+# --- Format: UTF-8 text, each UTF-16 unit XORed with a repeating key ---
+
+def xor_text(text):
+    units = bytearray(text.encode("utf-16-le", "surrogatepass"))
+    for i in range(0, len(units), 2):
+        units[i] ^= KEY[(i // 2) % len(KEY)]
+    return units.decode("utf-16-le", "surrogatepass")
+
+
+def encode(data):
+    text = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    return xor_text(text).encode("utf-8")
+
+
+def decode(raw):
+    try:
+        data = json.loads(xor_text(raw.decode("utf-8")))
+    except ValueError as e:
+        raise SaveError(f"Not a readable Dave the Diver save: {e}") from e
+    if not isinstance(data, dict) or "PlayerInfo" not in data:
+        raise SaveError("This file has no player data in it.")
+    if encode(data) != raw:
+        raise SaveError("This save would not survive a load and save unchanged, "
+                        "so it is not safe to edit.")
+    return data
+
+
+# --- Finding and writing saves ---
+
+def steam_roots():
+    seen = set()
+    for p in (".local/share/Steam", ".steam/steam",
+              ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+        root = (Path.home() / p).resolve()
+        if root.is_dir() and root not in seen:
+            seen.add(root)
+            yield root
+
+
+def libraries(root):
+    libs = [root]
+    vdf = root / "steamapps/libraryfolders.vdf"
+    if vdf.is_file():
+        libs += map(Path, re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors="replace")))
+    return list(dict.fromkeys(p.resolve() for p in libs))
+
+
+def find_saves():
+    """Return [(account, filename, [paths])], Steam's copy first, newest save first."""
+    found = {}
+    for root in steam_roots():
+        dirs = list(root.glob(f"userdata/*/{APP}/remote"))
+        for lib in libraries(root):
+            dirs += (lib / "steamapps/compatdata" / APP / PREFIX_SAVES).glob("*")
+        for d in dirs:
+            account = d.parent.parent.name if d.name == "remote" else d.name
+            if account.isdigit() and d.is_dir():
+                for f in d.iterdir():
+                    if SAVE_RE.match(f.name):
+                        found.setdefault((account, f.name), []).append(f)
+    saves = [(a, n, paths) for (a, n), paths in found.items()]
+    return sorted(saves, key=lambda s: s[2][0].stat().st_mtime, reverse=True)
+
+
+def game_running():
+    for p in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            if b"DaveTheDiver.exe" in p.read_bytes():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def write_save(paths, data):
+    """Back up every copy, then replace every copy. Returns the backup folder."""
+    raw = encode(data)
+    decode(raw)
+    if game_running():
+        raise SaveError("Dave the Diver is running. Quit the game first.")
+    folder = BACKUPS / datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    for p in paths:
+        dest = folder / ("steam" if p.parent.name == "remote" else "game")
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dest / p.name)
+    for p in paths:
+        # Staged one level up so neither Steam nor the game sees a partial file.
+        tmp = p.parent.parent / f".{p.name}.davesaveed"
+        try:
+            tmp.write_bytes(raw)
+            shutil.copymode(p, tmp)
+            os.replace(tmp, p)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return folder
+
+
+# --- Editing ---
+
+def load_items():
+    text = (Path(__file__).resolve().parent.parent / "embedded_sql.h").read_text()
+    start = text.index("{", text.index("embedded_sql_compressed[]"))
+    body = text[start:text.index("}", start)]
+    blob = bytes(int(h, 16) for h in re.findall(r"0x([0-9a-fA-F]{2})", body))
+    db = sqlite3.connect(":memory:")
+    db.executescript(zlib.decompress(blob).decode("utf-8"))
+    return db
+
+
+def get_field(data, path):
+    for key in path:
+        if not isinstance(data, dict) or key not in data:
+            return None
+        data = data[key]
+    return data
+
+
+def set_field(data, path, value):
+    get_field(data, path[:-1])[path[-1]] = value
+
+
+def target_count(max_count):
+    return next((t for m, t in ((9999, 6666), (999, 666), (99, 66)) if max_count >= m), 0)
+
+
+def installed_dlcs(data):
+    return set(get_field(data, ("GameInfo", "installedDLCs")) or [])
+
+
+def items_in(data, db):
+    """Yield (entry, count_key, group, name, max_count) for everything editable."""
+    by_data_id, by_tid = {}, {}
+    for tid, data_id, mx, name, image, cat in db.execute(
+            "SELECT TID, ItemDataID, MaxCount, ItemTextID, ItemDetailImage, CategoryType FROM Items"):
+        by_tid[tid] = (name, mx, image, cat)
+        by_data_id.setdefault(data_id, (name, mx))
+    for e in (data.get("Ingredients") or {}).values():
+        if e.get("ingredientsID") in by_data_id:
+            yield (e, "count", "Ingredient", *by_data_id[e["ingredientsID"]])
+    for e in (data.get("InventoryItemSlot") or {}).values():
+        name, mx, image, _ = by_tid.get(e.get("itemID"), (None, 0, "", ""))
+        if name and image != "Unknown_PU" and e.get("totalCount", -1) >= 0:
+            yield e, "totalCount", "Inventory", name, mx
+    if JUNGLE_DLC in installed_dlcs(data):
+        jungle = data.get("JDLCContents") or {}
+        for e in (jungle.get("jungleIngredientsSave") or {}).values():
+            if e.get("parentID") in by_tid:
+                yield (e, "count", "Jungle ingredient", *by_tid[e["parentID"]][:2])
+        for e in (jungle.get("JungleVilInven") or {}).values():
+            name, mx, _, cat = by_tid.get(e.get("itemID"), (None, 0, "", ""))
+            if name and cat != "Furniture" and "count" in e:
+                yield e, "count", "Jungle inventory", name, mx
+
+
+def max_owned(data, db):
+    for entry, key, group, _, mx in items_in(data, db):
+        if "ngredient" in group and target_count(mx):
+            entry[key] = max(entry[key], target_count(mx))
+
+
+def add_all(data, db):
+    dlcs = installed_dlcs(data)
+    jungle = (data.get("JDLCContents") or {}).get("jungleIngredientsSave")
+    owned = {k: e["count"] for sec in (data["Ingredients"], jungle or {}) for k, e in sec.items()}
+    times = {"lastGainTime": "04/01/2025 12:34:56", "lastGainGameTime": "10/03/2022 08:30:52"}
+    for tid, parent, mx, dlc in db.execute(
+            "SELECT I.TID, T.TID, T.MaxCount, T.DLCType FROM Ingredients I "
+            "JOIN Items T ON I.TID = T.ItemDataID"):
+        count, key = target_count(mx), str(tid)
+        if not count or (dlc in DLC_IDS and DLC_IDS[dlc] not in dlcs):
+            continue
+        if tid > 99_999_999:
+            if JUNGLE_DLC not in dlcs or jungle is None:
+                continue
+            section = jungle
+            new = {"ingredientID": tid, "count": count, "isNew": True, "level": 1,
+                   "parentID": parent, **times}
+        else:
+            section = data["Ingredients"]
+            new = {"ingredientsID": tid, "parentID": parent, "count": count, "level": 1,
+                   "branchCount": 0, "isNew": True, "placeTagMask": 1, **times}
+        if key in section:
+            # Some items have two rows; like the original, the last one wins.
+            section[key]["count"] = max(owned.get(key, 0), count)
+        else:
+            section[key] = new
+
+
+def describe(data):
+    ticks = get_field(data, ("GameInfo", "todayDate")) or 0
+    day = datetime.datetime(1, 1, 1) + datetime.timedelta(microseconds=ticks // 10)
+    chapter = get_field(data, ("Chapter", "currentChapter"))
+    return f"{day:%d %b %Y}", chapter, get_field(data, FIELDS[0][1])
+
+
+def slot_label(name):
+    kind = {"m_": "Manual", "e_": "Ending"}.get(name[:2], "Autosave")
+    return f"{kind} {int(name.split('_')[-2]) + 1}"
+
+
+# --- Window ---
+
+def run_gui():
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
+
+    db = load_items()
+    root = tk.Tk()
+    root.title("DaveSaveEd (Linux)")
+    root.geometry("860x680")
+    state = {"saves": [], "paths": None, "data": None, "rows": {}, "dirty": False}
+
+    def guarded(fn):
+        def call(*_):
+            try:
+                fn()
+            except (SaveError, OSError, ValueError) as e:
+                messagebox.showerror("DaveSaveEd", str(e))
+        return call
+
+    slots = ttk.Treeview(root, columns=("saved", "day", "chapter", "gold"), height=6)
+    for col, text, width in (("#0", "Slot", 210), ("saved", "Saved", 150),
+                             ("day", "In-game day", 120), ("chapter", "Chapter", 70),
+                             ("gold", "Gold", 110)):
+        slots.heading(col, text=text)
+        slots.column(col, width=width)
+    slots.pack(fill="x", padx=8, pady=8)
+
+    form = ttk.Frame(root)
+    form.pack(fill="x", padx=8)
+    values = {}
+    for i, (label, path, cap) in enumerate(FIELDS):
+        r, c = divmod(i, 2)
+        ttk.Label(form, text=label).grid(row=r, column=c * 3, sticky="w", padx=4, pady=3)
+        var = values[path] = tk.StringVar()
+        ttk.Entry(form, textvariable=var, width=16).grid(row=r, column=c * 3 + 1)
+        ttk.Button(form, text="Max", command=lambda v=var, m=cap: v.set(str(m))
+                   ).grid(row=r, column=c * 3 + 2, padx=(2, 24))
+
+    bar = ttk.Frame(root)
+    bar.pack(side="bottom", fill="x", padx=8, pady=8)
+    status = tk.StringVar(value="Pick a save above.")
+    ttk.Label(root, textvariable=status, wraplength=830).pack(side="bottom", fill="x", padx=8)
+    items = ttk.Treeview(root, columns=("group", "count", "max"))
+    for col, text, width in (("#0", "Item (double-click to change)", 330),
+                             ("group", "Type", 150), ("count", "Count", 80), ("max", "Max", 80)):
+        items.heading(col, text=text)
+        items.column(col, width=width)
+    items.pack(fill="both", expand=True, padx=8, pady=8)
+
+    def show():
+        for path, var in values.items():
+            v = get_field(state["data"], path)
+            var.set("" if v is None else str(v))
+        items.delete(*items.get_children())
+        state["rows"] = {}
+        for e, key, group, name, mx in sorted(items_in(state["data"], db), key=lambda r: r[2:4]):
+            row = items.insert("", "end", text=name.replace("_", " "), values=(group, e[key], mx))
+            state["rows"][row] = (e, key, name, mx)
+
+    def commit_fields():
+        if state["data"] is None:
+            raise SaveError("Pick a save first.")
+        parsed = {}
+        for label, path, cap in FIELDS:
+            text = values[path].get().strip().replace(",", "")
+            old = get_field(state["data"], path)
+            if old is None or text == str(old):
+                continue
+            try:
+                parsed[path] = int(text)
+            except ValueError:
+                raise SaveError(f"{label} must be a whole number.") from None
+            if not 0 <= parsed[path] <= cap:
+                raise SaveError(f"{label} must be between 0 and {cap:,}.")
+        for path, v in parsed.items():
+            set_field(state["data"], path, v)
+        state["dirty"] |= bool(parsed)
+
+    def refresh():
+        state.update(paths=None, data=None, rows={}, dirty=False)
+        items.delete(*items.get_children())
+        slots.delete(*slots.get_children())
+        for var in values.values():
+            var.set("")
+        state["saves"] = find_saves()
+        for i, (_, name, paths) in enumerate(state["saves"]):
+            when = datetime.datetime.fromtimestamp(paths[0].stat().st_mtime)
+            try:
+                info = describe(decode(paths[0].read_bytes()))
+            except (SaveError, OSError):
+                info = ("unreadable", "", "")
+            slots.insert("", "end", iid=str(i), text=slot_label(name),
+                         values=(f"{when:%d %b %H:%M:%S}", *info))
+        if not state["saves"]:
+            status.set("No saves found.")
+
+    def pick():
+        if not slots.selection():
+            return
+        _, name, paths = state["saves"][int(slots.selection()[0])]
+        if paths == state["paths"]:
+            return
+        if state["dirty"] and not messagebox.askyesno("DaveSaveEd", "Discard unsaved changes?"):
+            old = [s[2] for s in state["saves"]].index(state["paths"])
+            slots.selection_set(str(old))
+            return
+        data = decode(paths[0].read_bytes())
+        state.update(paths=paths, data=data, dirty=False)
+        show()
+        status.set(f"Loaded {name} ({len(paths)} "
+                   f"{'copies' if len(paths) > 1 else 'copy'} will be updated).")
+
+    def edit_item(event):
+        row = items.identify_row(event.y)
+        if row not in state["rows"]:
+            return
+        entry, key, name, mx = state["rows"][row]
+        n = simpledialog.askinteger("Count", name.replace("_", " "), parent=root,
+                                    initialvalue=entry[key], minvalue=0, maxvalue=max(mx, entry[key]))
+        if n is not None:
+            entry[key] = n
+            state["dirty"] = True
+            items.set(row, "count", n)
+
+    def bulk(fn):
+        def go():
+            commit_fields()
+            fn(state["data"], db)
+            state["dirty"] = True
+            show()
+            status.set("Changed in the editor. Not written yet.")
+        return guarded(go)
+
+    def import_file():
+        commit_fields()
+        name = filedialog.askopenfilename(filetypes=[("Saves", "*.sav *.json")])
+        if not name:
+            return
+        raw = Path(name).read_bytes()
+        if name.endswith(".json"):
+            data = json.loads(raw)
+            if not isinstance(data, dict) or "PlayerInfo" not in data:
+                raise SaveError("This file has no player data in it.")
+        else:
+            data = decode(raw)
+        state.update(data=data, dirty=True)
+        show()
+        status.set(f"Imported {Path(name).name} into this slot. Not written yet.")
+
+    def export_file():
+        commit_fields()
+        name = filedialog.asksaveasfilename(defaultextension=".json", initialfile="save.json")
+        if name:
+            Path(name).write_text(json.dumps(state["data"], indent=2, ensure_ascii=False), "utf-8")
+
+    def write():
+        commit_fields()
+        folder = write_save(state["paths"], state["data"])
+        refresh()
+        status.set(f"Saved. Backup: {folder}")
+
+    def close():
+        try:
+            commit_fields()
+        except SaveError:
+            pass
+        if not state["dirty"] or messagebox.askyesno("DaveSaveEd", "Quit without saving?"):
+            root.destroy()
+
+    for text, cmd in (("Max owned ingredients", bulk(max_owned)),
+                      ("Add all ingredients", bulk(add_all)),
+                      ("Import...", guarded(import_file)), ("Export JSON...", guarded(export_file))):
+        ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
+    ttk.Button(bar, text="Write save", command=guarded(write)).pack(side="right")
+    slots.bind("<<TreeviewSelect>>", guarded(pick))
+    items.bind("<Double-1>", edit_item)
+    root.protocol("WM_DELETE_WINDOW", close)
+    refresh()
+    return root
+
+
+def main():
+    if sys.argv[1:] == ["--list"]:
+        for account, name, paths in find_saves():
+            day, chapter, gold = describe(decode(paths[0].read_bytes()))
+            print(f"{slot_label(name):12} day {day}  chapter {chapter}  gold {gold}")
+            for p in paths:
+                print("   ", p)
+    elif len(sys.argv) > 1:
+        print(__doc__)
+    else:
+        run_gui().mainloop()
+
+
+if __name__ == "__main__":
+    main()
