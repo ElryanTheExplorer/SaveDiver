@@ -31,4 +31,5 @@ Keep your own backup as well.
 
 * **FNGarvin**, author of DaveSaveEd. SaveDiver uses its item database (`embedded_sql.h`) and is a Python rewrite of its save decoding and ingredient tools. Used under the [MIT license](LICENSE).
 * This repository is a fork, so the original C++ source is still here. Its documentation is in [DAVESAVEED-README.md](DAVESAVEED-README.md). For help with the original program, go to [its own page](https://github.com/FNGarvin/DaveSaveEd).
-* Made with AI help. Not affiliated with MINTROCKET or Nexon.
+* Designed and tested in-game by ElryanTheExplorer on a Steam Deck. The code was mostly written with generative AI (Claude).
+* Not affiliated with MINTROCKET or Nexon.
