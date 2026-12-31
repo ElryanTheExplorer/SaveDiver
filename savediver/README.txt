@@ -7,6 +7,7 @@ https://github.com/FNGarvin/DaveSaveEd
 WHAT IT DOES
 - Edit gold, bei, Artisan's Flame, followers and item counts
 - Choose which fish you've caught and their stars
+- Save browser: load a story-point save, or restore one of your backups
 - Import and export whole saves
 - Updates Steam's copy too, so Steam Cloud doesn't undo your edits
 - Backs up your save before every change
@@ -20,10 +21,21 @@ HOW TO RUN
      python savediver\savediver.py
 
 Pick a slot, make changes, then press "Write save".
+STORY-POINT SAVES (press "Save browser...")
+- Start of chapter 2
+- Start of chapter 3
+- After seahorse racing
+- Start of chapter 5, Dredge ready
+- Just before Godzilla
+They don't have everything unlocked: gear, money and fish are roughly what
+you'd have by then. No DLC is included or unlocked; you need to own it.
+Loading one replaces the slot you picked once you press "Write save".
+
 Every write first backs up the old save to .local/share/savediver/backups
 in your home folder. Keep your own backup too.
 
-UNTESTED: Windows on a real PC; fish collection and Jungle item edits in-game.
+UNTESTED: the story-point saves in-game; Windows on a real PC; fish
+collection and Jungle item edits in-game.
 
 REQUIRES: Python 3 with tkinter (already on SteamOS).
 Please report problems on the GitHub page above.

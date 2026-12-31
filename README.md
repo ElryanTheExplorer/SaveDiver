@@ -13,6 +13,7 @@ Quit the game first, pick a slot, make changes, then press **Write save**.
 
 * **Edit:** gold, bei, Artisan's Flame, followers, and item counts.
 * **Fish collection:** choose which fish are caught and with how many stars, by fish or by area, or copy the collection from another save.
+* **Save browser:** load one of the included story-point saves, or restore one of your backups. It shows the in-game day, chapter, gold and fish caught for each.
 * **Import and export:** paste a path or browse for a `.sav` or `.json` to load into a slot, or export a slot as JSON.
 * **Install from the command line:** `savediver.py --install FILE [SLOT]`. With no slot it uses Manual 1 and Autosave 1, because Continue may open the autosave.
 * **Steam Cloud:** the game keeps a second copy of each save in Steam's `userdata/<id>/1868140/remote` folder. With Steam Cloud on, it copies that one over the `SteamSData` file before loading, which undoes edits made only there. SaveDiver writes both copies.
@@ -21,11 +22,24 @@ Quit the game first, pick a slot, make changes, then press **Write save**.
 | Part | Status |
 |---|---|
 | Importing or installing a whole save | Works in-game on a Steam Deck |
+| Story-point saves | Checked against the game's data files, **not yet played in-game** |
 | Fish collection window | Tested on copies of real saves, **not yet checked in-game** |
 | Editing Jungle DLC items | Fixed DLC ID (14252301, where DaveSaveEd uses 14250001), **not yet checked in-game** |
 | Windows | **Untested on a real PC.** Needs Python 3 installed |
 
 Keep your own backup as well.
+
+## Story-point saves
+
+In [`story-saves`](story-saves), and under **Save browser...** in the editor:
+
+1. Start of chapter 2
+2. Start of chapter 3
+3. After seahorse racing
+4. Start of chapter 5, with the Dredge DLC ready to start
+5. Just before the Godzilla DLC starts
+
+They don't have everything unlocked: gear, money and fish are roughly what you'd have by then. They were built from an early save of my own and the game's data, not from anyone else's uploads. No DLC is included or unlocked, so you need to own it.
 
 ## Credits
 

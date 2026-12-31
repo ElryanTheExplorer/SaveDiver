@@ -37,6 +37,7 @@ jobs:
           mkdir -p out/SaveDiver/savediver
           cp savediver/savediver.py savediver/fish.json out/SaveDiver/savediver/
           cp savediver/README.txt embedded_sql.h LICENSE out/SaveDiver/
+          cp -r story-saves out/SaveDiver/
           python3 out/SaveDiver/savediver/savediver.py --help > /dev/null
           rm -rf out/SaveDiver/savediver/__pycache__
           (cd out && zip -r "../SaveDiver-v$version.zip" SaveDiver)

@@ -1,0 +1,22 @@
+{
+  "1-start-of-chapter-2.sav": [
+    "Start of chapter 2",
+    "Chapter 1 is finished and the next main mission is active."
+  ],
+  "2-start-of-chapter-3.sav": [
+    "Start of chapter 3",
+    "Chapter 2 is finished and the next main mission is active."
+  ],
+  "3-after-seahorse-racing.sav": [
+    "After seahorse racing",
+    "Chapter 3 is finished, including the seahorse races. Go to sleep to start chapter 4."
+  ],
+  "4-start-of-chapter-5-and-dredge.sav": [
+    "Start of chapter 5, Dredge ready",
+    "Chapter 4 is finished. Go to sleep to start chapter 5. The Dredge DLC can start here if you have it."
+  ],
+  "5-before-godzilla.sav": [
+    "Just before Godzilla",
+    "Go to sleep and the Godzilla DLC starts the next morning if you have it. Dredge is ready too."
+  ]
+}

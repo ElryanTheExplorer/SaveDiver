@@ -37,6 +37,9 @@ WINDOWS = os.name == "nt"
 LOCAL_SAVES = "AppData/LocalLow/nexon/DAVE THE DIVER/SteamSData"
 PREFIX_SAVES = "pfx/drive_c/users/steamuser/" + LOCAL_SAVES
 BACKUPS = Path.home() / ".local/share/savediver/backups"
+STORY_SAVES = Path(__file__).resolve().parent.parent / "story-saves"
+DLC_NAMES = {14252001: "Dredge", 14252101: "Guilty Gear", 14252201: "Godzilla",
+             14252301: "In the Jungle", 14252401: "Ichiban's Holiday"}
 
 FIELDS = [
     ("Gold", ("PlayerInfo", "m_Gold"), MAX_CURRENCY),
@@ -334,7 +337,71 @@ def slot_label(name):
     return f"{kind} {int(name.split('_')[-2]) + 1}"
 
 
+# --- Save browser ---
+
+def story_saves():
+    """(path, title, description) of each save that comes with SaveDiver."""
+    try:
+        info = json.loads((STORY_SAVES / "info.json").read_text("utf-8"))
+    except FileNotFoundError:
+        return []
+    return [(STORY_SAVES / name, title, text) for name, (title, text) in info.items()
+            if (STORY_SAVES / name).is_file()]
+
+
+def backups(limit=40):
+    """(path, title, description) of the newest backups. Both copies hold the same save, so one is listed."""
+    found = []
+    for folder in sorted(BACKUPS.glob("*"), reverse=True):
+        files = {p.name: p for kind in ("game", "steam") for p in sorted((folder / kind).glob("*.sav"))}
+        for name, p in sorted(files.items()):
+            try:
+                when = datetime.datetime.strptime(folder.name[:15], "%Y%m%d_%H%M%S")
+                label = slot_label(name)
+            except (ValueError, IndexError):
+                continue
+            found.append((p, f"{label}, {when:%d %b %H:%M:%S}",
+                          f"{label} as it was before SaveDiver changed it on {when:%d %b %Y at %H:%M:%S}."))
+        if len(found) >= limit:
+            break
+    return found[:limit]
+
+
+def save_details(data):
+    stats = [f"{label}: {v:,}" for label, path, _ in FIELDS
+             if (v := get_field(data, path)) and isinstance(v, int)]
+    dlc = [DLC_NAMES[i] for i in sorted(installed_dlcs(data)) if i in DLC_NAMES]
+    return "   ".join(stats) + f"\nDLC listed in the save: {', '.join(dlc) or 'none'}"
+
+
 # --- Window ---
+
+BG, FIELD, BUTTON, HOVER = "#1b2028", "#12161c", "#2b3340", "#3a4556"
+TEXT, DIM, SELECT, EDGE = "#e4e9f0", "#7d8896", "#1f6f8b", "#39424f"
+
+
+def dark_theme(root, ttk, rowheight):
+    root.configure(bg=BG)
+    # The plain Tk widgets used by the number box and message boxes
+    for key, value in (("background", BG), ("foreground", TEXT), ("activeBackground", HOVER),
+                       ("activeForeground", TEXT), ("highlightBackground", BG),
+                       ("Button.background", BUTTON), ("Entry.background", FIELD),
+                       ("Entry.insertBackground", TEXT), ("selectBackground", SELECT),
+                       ("selectForeground", TEXT)):
+        root.option_add(f"*{key}", value)
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    style.configure(".", background=BG, foreground=TEXT, fieldbackground=FIELD, bordercolor=EDGE,
+                    lightcolor=EDGE, darkcolor=EDGE, troughcolor=FIELD, arrowcolor=TEXT,
+                    insertcolor=TEXT, selectbackground=SELECT, selectforeground=TEXT, focuscolor=SELECT)
+    style.configure("TButton", background=BUTTON, padding=5)
+    style.configure("TScrollbar", background=BUTTON)
+    style.configure("Treeview", background=FIELD, rowheight=rowheight)
+    style.configure("Treeview.Heading", background=BUTTON, padding=4)
+    for name in ("TButton", "TScrollbar", "Treeview.Heading"):
+        style.map(name, background=[("disabled", BG), ("active", HOVER)], foreground=[("disabled", DIM)])
+    style.map("Treeview", background=[("selected", SELECT)], foreground=[("selected", TEXT)])
+
 
 def kde_picker(mode, start, pattern, parent):
     """Ask with KDE's own file dialog. Returns a path, "" if cancelled, None if unavailable."""
@@ -350,12 +417,19 @@ def kde_picker(mode, start, pattern, parent):
 
 def run_gui():
     import tkinter as tk
-    from tkinter import filedialog, messagebox, simpledialog, ttk
+    from tkinter import filedialog, font, messagebox, simpledialog, ttk
 
     db = load_items()
     root = tk.Tk()
     root.title("SaveDiver")
-    root.geometry("860x680")
+    # Tk's fixed row height cuts letters off with larger system fonts.
+    dark_theme(root, ttk, font.nametofont("TkDefaultFont").metrics("linespace") + 4)
+
+    def fit(win, width, height):
+        """Open at this size, or wider if the text needs it."""
+        win.update_idletasks()
+        win.geometry(f"{max(width, win.winfo_reqwidth())}x{height}")
+
     state = {"saves": [], "paths": None, "data": None, "rows": {}, "dirty": False}
     local = Path(__file__).resolve().parent.parent / "Saves"
     state["folder"] = local if local.is_dir() else Path.home()
@@ -368,7 +442,7 @@ def run_gui():
                 messagebox.showerror("SaveDiver", str(e))
         return call
 
-    slots = ttk.Treeview(root, columns=("saved", "day", "chapter", "gold"), height=6)
+    slots = ttk.Treeview(root, columns=("saved", "day", "chapter", "gold"), height=5)
     for col, text, width in (("#0", "Slot", 210), ("saved", "Saved", 150),
                              ("day", "In-game day", 120), ("chapter", "Chapter", 70),
                              ("gold", "Gold", 110)):
@@ -398,12 +472,17 @@ def run_gui():
     bar.pack(side="bottom", fill="x", padx=8, pady=8)
     status = tk.StringVar(value="Pick a save above.")
     ttk.Label(root, textvariable=status, wraplength=830).pack(side="bottom", fill="x", padx=8)
-    items = ttk.Treeview(root, columns=("group", "count", "max"))
+    body = ttk.Frame(root)
+    body.pack(fill="both", expand=True, padx=8, pady=8)
+    items = ttk.Treeview(body, columns=("group", "count", "max"))
+    scroll = ttk.Scrollbar(body, command=items.yview)
+    items.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
     for col, text, width in (("#0", "Item (double-click to change)", 330),
                              ("group", "Type", 150), ("count", "Count", 80), ("max", "Max", 80)):
         items.heading(col, text=text)
         items.column(col, width=width)
-    items.pack(fill="both", expand=True, padx=8, pady=8)
+    items.pack(fill="both", expand=True)
 
     def show():
         for path, var in values.items():
@@ -495,7 +574,6 @@ def run_gui():
         stars = {k: fish_stars(data, k) for k in fish}
         win = tk.Toplevel(root)
         win.title("Fish collection")
-        win.geometry("560x640")
         win.transient(root)
         ttk.Label(win, text="Select fish or whole areas, then choose stars. "
                             "Shift or Ctrl selects several.").pack(anchor="w", padx=8, pady=6)
@@ -551,6 +629,75 @@ def run_gui():
         ttk.Button(foot, text="OK", command=done).pack(side="right")
         ttk.Button(foot, text="Copy from save...", command=guarded(copy_from)).pack(side="right", padx=4)
         redraw()
+        fit(win, 560, 640)
+        win.grab_set()
+        return win
+
+    def browse_saves():
+        win = tk.Toplevel(root)
+        win.title("Save browser")
+        win.transient(root)
+        foot = ttk.Frame(win)
+        foot.pack(side="bottom", fill="x", padx=8, pady=8)
+        about = tk.StringVar(value="Pick a save to see what's in it.")
+        # A fixed height, so the list doesn't jump as the text changes
+        info = ttk.Frame(win, height=font.nametofont("TkDefaultFont").metrics("linespace") * 5)
+        info.pack(side="bottom", fill="x", padx=12, pady=4)
+        info.pack_propagate(False)
+        ttk.Label(info, textvariable=about, wraplength=720, justify="left").pack(anchor="nw")
+        body = ttk.Frame(win)
+        body.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+        tree = ttk.Treeview(body, columns=("day", "chapter", "gold", "fish"), selectmode="browse")
+        scroll = ttk.Scrollbar(body, command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        tree.pack(fill="both", expand=True)
+        for col, text, width in (("#0", "Save", 330), ("day", "In-game day", 130),
+                                 ("chapter", "Chapter", 100), ("gold", "Gold", 110), ("fish", "Fish", 90)):
+            tree.heading(col, text=text)
+            tree.column(col, width=width)
+        fish, found = load_fish(), {}
+        for group, title, saves in (("story", "Story points", story_saves()),
+                                    ("backups", "Your backups", backups())):
+            tree.insert("", "end", iid=group, text=f"{title} ({len(saves)})", open=True)
+            for i, (path, name, text) in enumerate(saves):
+                try:
+                    data = read_file(path)
+                    caught = sum(fish_stars(data, k) > 0 for k in fish)
+                    row = (*describe(data), f"{caught} / {len(fish)}")
+                except (SaveError, OSError, ValueError):
+                    continue
+                found[f"{group}{i}"] = (path, name, f"{text}\n\n{save_details(data)}")
+                tree.insert(group, "end", iid=f"{group}{i}", text=name, values=row)
+
+        def chosen():
+            return found.get((tree.selection() or ("",))[0])
+
+        def show_about(*_):
+            save = chosen()
+            about.set(save[2] if save else "Pick a save to see what's in it.")
+            load.state(["!disabled" if save and state["paths"] else "disabled"])
+
+        def load_save(*_):
+            save = chosen()
+            if not save or not state["paths"]:
+                return
+            if state["dirty"] and not messagebox.askyesno("SaveDiver", "Discard unsaved changes?", parent=win):
+                return
+            state.update(data=read_file(save[0]), dirty=True)
+            show()
+            status.set(f"Loaded \u201c{save[1]}\u201d into {slot}. Not written yet.")
+            win.destroy()
+
+        slot = next((slot_label(s[1]) for s in state["saves"] if s[2] == state["paths"]), None)
+        load = ttk.Button(foot, text=f"Load into {slot}" if slot else "Pick a slot in the main window first",
+                          command=guarded(load_save))
+        load.pack(side="right")
+        ttk.Button(foot, text="Close", command=win.destroy).pack(side="right", padx=4)
+        tree.bind("<<TreeviewSelect>>", show_about)
+        tree.bind("<Double-1>", guarded(load_save))
+        show_about()
+        fit(win, 780, 600)
         win.grab_set()
         return win
 
@@ -620,6 +767,7 @@ def run_gui():
     for text, cmd in (("Max owned ingredients", bulk(max_owned)),
                       ("Add all ingredients", bulk(add_all)),
                       ("Fish...", guarded(edit_fish)),
+                      ("Save browser...", guarded(browse_saves)),
                       ("Export JSON...", guarded(export_file))):
         ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
     ttk.Button(bar, text="Write save", command=guarded(write)).pack(side="right")
@@ -629,6 +777,7 @@ def run_gui():
     slots.bind("<<TreeviewSelect>>", guarded(pick))
     items.bind("<Double-1>", edit_item)
     root.protocol("WM_DELETE_WINDOW", close)
+    fit(root, 860, 740)
     refresh()
     return root
 
