@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Native Linux / Steam Deck (and Windows) port of DaveSaveEd (https://github.com/FNGarvin/DaveSaveEd).
+"""SaveDiver: a save editor for Dave the Diver on Linux / Steam Deck (and Windows).
+
+A Python version of DaveSaveEd by FNGarvin (MIT), https://github.com/FNGarvin/DaveSaveEd
 
 Needs only Python 3 with tkinter. Item data comes from ../embedded_sql.h.
 
@@ -7,9 +9,9 @@ The game keeps each save twice: in its Proton prefix (SteamSData) and in Steam's
 cloud folder (userdata/<id>/1868140/remote). With Steam Cloud on, it copies the
 Steam one over the other before loading, so this editor always writes both.
 
-  davesaveed.py          open the editor
-  davesaveed.py --list   print the saves it can find
-  davesaveed.py --install FILE [SLOT]
+  savediver.py          open the editor
+  savediver.py --list   print the saves it can find
+  savediver.py --install FILE [SLOT]
                          put a .sav or .json into a slot. With no slot, uses
                          Manual 1 and Autosave 1, so Continue opens it too
 """
@@ -34,7 +36,7 @@ SAVE_RE = re.compile(r"^(m_|e_)?GameSave_\d+_GD\.sav$")
 WINDOWS = os.name == "nt"
 LOCAL_SAVES = "AppData/LocalLow/nexon/DAVE THE DIVER/SteamSData"
 PREFIX_SAVES = "pfx/drive_c/users/steamuser/" + LOCAL_SAVES
-BACKUPS = Path.home() / ".local/share/davesaveed/backups"
+BACKUPS = Path.home() / ".local/share/savediver/backups"
 
 FIELDS = [
     ("Gold", ("PlayerInfo", "m_Gold"), MAX_CURRENCY),
@@ -185,7 +187,7 @@ def write_save(paths, data):
         shutil.copy2(p, dest / p.name)
     for p in paths:
         # Staged one level up so neither Steam nor the game sees a partial file.
-        tmp = p.parent.parent / f".{p.name}.davesaveed"
+        tmp = p.parent.parent / f".{p.name}.savediver"
         try:
             tmp.write_bytes(raw)
             shutil.copymode(p, tmp)
@@ -338,7 +340,7 @@ def kde_picker(mode, start, pattern, parent):
     """Ask with KDE's own file dialog. Returns a path, "" if cancelled, None if unavailable."""
     if not shutil.which("kdialog"):
         return None
-    p = subprocess.run(["kdialog", "--title", "DaveSaveEd", "--attach", str(parent),
+    p = subprocess.run(["kdialog", "--title", "SaveDiver", "--attach", str(parent),
                         f"--get{mode}filename", str(start), pattern],
                        capture_output=True, text=True)
     if p.returncode == 0:
@@ -352,7 +354,7 @@ def run_gui():
 
     db = load_items()
     root = tk.Tk()
-    root.title("DaveSaveEd")
+    root.title("SaveDiver")
     root.geometry("860x680")
     state = {"saves": [], "paths": None, "data": None, "rows": {}, "dirty": False}
     local = Path(__file__).resolve().parent.parent / "Saves"
@@ -363,7 +365,7 @@ def run_gui():
             try:
                 fn()
             except (SaveError, OSError, ValueError) as e:
-                messagebox.showerror("DaveSaveEd", str(e))
+                messagebox.showerror("SaveDiver", str(e))
         return call
 
     slots = ttk.Treeview(root, columns=("saved", "day", "chapter", "gold"), height=6)
@@ -456,7 +458,7 @@ def run_gui():
         _, name, paths = state["saves"][int(slots.selection()[0])]
         if paths == state["paths"]:
             return
-        if state["dirty"] and not messagebox.askyesno("DaveSaveEd", "Discard unsaved changes?"):
+        if state["dirty"] and not messagebox.askyesno("SaveDiver", "Discard unsaved changes?"):
             old = [s[2] for s in state["saves"]].index(state["paths"])
             slots.selection_set(str(old))
             return
@@ -594,7 +596,7 @@ def run_gui():
         account, name = next(s[:2] for s in state["saves"] if s[2] == paths)
         auto = slot_paths(state["saves"], account, CONTINUE_SLOT)
         if auto and slot_label(name) != CONTINUE_SLOT:
-            answer = messagebox.askyesnocancel("DaveSaveEd", (
+            answer = messagebox.askyesnocancel("SaveDiver", (
                 f"Continue on the title screen may open {CONTINUE_SLOT}, not {slot_label(name)}.\n\n"
                 f"Replace {CONTINUE_SLOT} with this save too? The old one is backed up."))
             if answer is None:
@@ -612,7 +614,7 @@ def run_gui():
             commit_fields()
         except SaveError:
             pass
-        if not state["dirty"] or messagebox.askyesno("DaveSaveEd", "Quit without saving?"):
+        if not state["dirty"] or messagebox.askyesno("SaveDiver", "Quit without saving?"):
             root.destroy()
 
     for text, cmd in (("Max owned ingredients", bulk(max_owned)),
