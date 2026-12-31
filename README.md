@@ -47,14 +47,14 @@ In [`story-saves`](story-saves), and under **Save browser...** in the editor:
 
 They don't have everything unlocked: gear, money and fish are roughly what you'd have by then. They were built from an early save of my own and the game's data, not from anyone else's uploads. No DLC is included or unlocked, so you need to own it.
 
-## Old look and new look
+## Light and dark
 
-SaveDiver started out light. It's dark now, and list text is no longer cut off. There's no light option.
+SaveDiver is dark now. The light version is the older look, not a setting.
 
-| Old | New |
+| Light | Dark |
 |---|---|
-| ![Main window, old light look](screenshots/1-main-window-light.png) | ![Main window, new dark look](screenshots/1-main-window.png) |
-| ![Fish window, old light look](screenshots/3-fish-stars-light.png) | ![Fish window, new dark look](screenshots/3-fish-stars.png) |
+| ![Main window, light](screenshots/1-main-window-light.png) | ![Main window, dark](screenshots/1-main-window.png) |
+| ![Fish window, light](screenshots/3-fish-stars-light.png) | ![Fish window, dark](screenshots/3-fish-stars.png) |
 
 ## Credits
 
