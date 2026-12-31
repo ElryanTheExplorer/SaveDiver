@@ -9,6 +9,9 @@ Steam one over the other before loading, so this editor always writes both.
 
   davesaveed.py          open the editor
   davesaveed.py --list   print the saves it can find
+  davesaveed.py --install FILE [SLOT]
+                         put a .sav or .json into a slot. With no slot, uses
+                         Manual 1 and Autosave 1, so Continue opens it too
 """
 import datetime
 import json
@@ -25,7 +28,7 @@ from urllib.parse import unquote, urlparse
 APP = "1868140"
 KEY = b"GameData"
 MAX_CURRENCY = 999_999_999
-JUNGLE_DLC = 14250001
+JUNGLE_DLC = 14252301  # upstream uses 14250001, but the game checks this one
 DLC_IDS = {1: 14252001, 3: 14252201, 4: JUNGLE_DLC, 5: 14252401}
 SAVE_RE = re.compile(r"^(m_|e_)?GameSave_\d+_GD\.sav$")
 WINDOWS = os.name == "nt"
@@ -71,6 +74,16 @@ def decode(raw):
     if encode(data) != raw:
         raise SaveError("This save would not survive a load and save unchanged, "
                         "so it is not safe to edit.")
+    return data
+
+
+def read_file(path):
+    raw = path.read_bytes()
+    if path.suffix.lower() != ".json":
+        return decode(raw)
+    data = json.loads(raw)
+    if not isinstance(data, dict) or "PlayerInfo" not in data:
+        raise SaveError("This file has no player data in it.")
     return data
 
 
@@ -158,6 +171,9 @@ def game_running():
 
 def write_save(paths, data):
     """Back up every copy, then replace every copy. Returns the backup folder."""
+    if "LastUpdateTime" in data:  # .NET ticks; an imported save would otherwise look old
+        age = datetime.datetime.now() - datetime.datetime(1, 1, 1)
+        data["LastUpdateTime"] = age // datetime.timedelta(microseconds=1) * 10
     raw = encode(data)
     decode(raw)
     if game_running():
@@ -268,6 +284,40 @@ def add_all(data, db):
             section[key]["count"] = max(owned.get(key, 0), count)
         else:
             section[key] = new
+
+
+AREAS = {1: "Blue Hole Shallows", 2: "Blue Hole Medium Depth", 3: "Blue Hole Depths",
+         9: "Blue Hole at Night", 6: "Seahorses", 7: "Glacial Passage", 4: "Glacial Area",
+         5: "Hydrothermal Vents", 8: "Special"}
+
+
+def load_fish():
+    """Return {fish id: (area, name)} in Marinca card order."""
+    text = Path(__file__).resolve().with_name("fish.json").read_text("utf-8")
+    return {k: tuple(v) for k, v in json.loads(text).items()}
+
+
+def fish_stars(data, fish_id):
+    # The game stores up to 5 and shows anything from 3 up as three stars.
+    return min(3, (get_field(data, ("CaughtFish", fish_id, "grade")) or 0))
+
+
+def set_fish(data, fish, stars):
+    """Set {fish id: 0-3 stars}; 0 removes the card. Unchanged fish are left alone."""
+    stars = {k: n for k, n in stars.items() if n != fish_stars(data, k)}
+    if not stars:
+        return
+    caught = data.setdefault("CaughtFish", {})
+    for k, n in stars.items():
+        if n:
+            caught.setdefault(k, {"fishID": int(k), "grade": n, "isNew": False})["grade"] = n
+        else:
+            caught.pop(k, None)
+    areas = {fish[k][0] for k in caught if k in fish}
+    old = data.get("CaughtFishCategory") or []
+    known = {a for a, _ in fish.values()}
+    data["CaughtFishCategory"] = ([a for a in old if a in areas or a not in known]
+                                  + sorted(areas - set(old)))
 
 
 def describe(data):
@@ -437,6 +487,71 @@ def run_gui():
             status.set("Changed in the editor. Not written yet.")
         return guarded(go)
 
+    def edit_fish():
+        commit_fields()
+        fish, data = load_fish(), state["data"]
+        stars = {k: fish_stars(data, k) for k in fish}
+        win = tk.Toplevel(root)
+        win.title("Fish collection")
+        win.geometry("560x640")
+        win.transient(root)
+        ttk.Label(win, text="Select fish or whole areas, then choose stars. "
+                            "Shift or Ctrl selects several.").pack(anchor="w", padx=8, pady=6)
+        foot = ttk.Frame(win)
+        foot.pack(side="bottom", fill="x", padx=8, pady=8)
+        body = ttk.Frame(win)
+        body.pack(fill="both", expand=True, padx=8)
+        tree = ttk.Treeview(body, columns=("stars",), selectmode="extended")
+        scroll = ttk.Scrollbar(body, command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        tree.pack(fill="both", expand=True)
+        tree.heading("#0", text="Fish")
+        tree.heading("stars", text="Caught")
+        tree.column("stars", width=110, stretch=False)
+        for area, title in AREAS.items():
+            tree.insert("", "end", iid=f"area{area}", text=title)
+        for k, (area, name) in fish.items():
+            tree.insert(f"area{area}", "end", iid=k, text=name)
+
+        def redraw():
+            for k, n in stars.items():
+                tree.set(k, "stars", "\u2605" * n or "-")
+            for area in AREAS:
+                kids = tree.get_children(f"area{area}")
+                tree.set(f"area{area}", "stars", f"{sum(stars[k] > 0 for k in kids)} / {len(kids)}")
+
+        def choose(n):
+            for row in tree.selection():
+                for k in tree.get_children(row) or [row]:
+                    stars[k] = n
+            redraw()
+
+        def copy_from():
+            name = kde_picker("open", state["folder"], "*.sav *.json|Saves", win.winfo_id())
+            if name is None:
+                name = filedialog.askopenfilename(parent=win, initialdir=state["folder"],
+                                                  filetypes=[("Saves", "*.sav *.json")])
+            if name:
+                other = read_file(Path(name))
+                stars.update({k: fish_stars(other, k) for k in fish})
+                redraw()
+
+        def done():
+            if any(n != fish_stars(data, k) for k, n in stars.items()):
+                set_fish(data, fish, stars)
+                state["dirty"] = True
+                status.set("Fish changed in the editor. Not written yet.")
+            win.destroy()
+
+        for n, text in enumerate(("Not caught", "\u2605", "\u2605\u2605", "\u2605\u2605\u2605")):
+            ttk.Button(foot, text=text, command=lambda n=n: choose(n)).pack(side="left", padx=1)
+        ttk.Button(foot, text="OK", command=done).pack(side="right")
+        ttk.Button(foot, text="Copy from save...", command=guarded(copy_from)).pack(side="right", padx=4)
+        redraw()
+        win.grab_set()
+        return win
+
     def import_path(path):
         commit_fields()
         if path.is_dir():
@@ -444,13 +559,7 @@ def run_gui():
             return browse()
         if not path.is_file():
             raise SaveError(f"No file at {path}")
-        raw = path.read_bytes()
-        if path.suffix.lower() == ".json":
-            data = json.loads(raw)
-            if not isinstance(data, dict) or "PlayerInfo" not in data:
-                raise SaveError("This file has no player data in it.")
-        else:
-            data = decode(raw)
+        data = read_file(path)
         state.update(data=data, dirty=True, folder=path.parent)
         show()
         status.set(f"Imported {path.name} into this slot. Not written yet.")
@@ -481,9 +590,22 @@ def run_gui():
 
     def write():
         commit_fields()
-        folder = write_save(state["paths"], state["data"])
+        paths, note = state["paths"], ""
+        account, name = next(s[:2] for s in state["saves"] if s[2] == paths)
+        auto = slot_paths(state["saves"], account, CONTINUE_SLOT)
+        if auto and slot_label(name) != CONTINUE_SLOT:
+            answer = messagebox.askyesnocancel("DaveSaveEd", (
+                f"Continue on the title screen may open {CONTINUE_SLOT}, not {slot_label(name)}.\n\n"
+                f"Replace {CONTINUE_SLOT} with this save too? The old one is backed up."))
+            if answer is None:
+                return
+            if answer:
+                paths = paths + auto
+            else:
+                note = f"Load {slot_label(name)} from the menu, not Continue. "
+        folder = write_save(paths, state["data"])
         refresh()
-        status.set(f"Saved. Backup: {folder}")
+        status.set(f"Saved. {note}Backup: {folder}")
 
     def close():
         try:
@@ -495,6 +617,7 @@ def run_gui():
 
     for text, cmd in (("Max owned ingredients", bulk(max_owned)),
                       ("Add all ingredients", bulk(add_all)),
+                      ("Fish...", guarded(edit_fish)),
                       ("Export JSON...", guarded(export_file))):
         ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
     ttk.Button(bar, text="Write save", command=guarded(write)).pack(side="right")
@@ -508,6 +631,30 @@ def run_gui():
     return root
 
 
+CONTINUE_SLOT = "Autosave 1"
+
+
+def slot_paths(saves, account, slot):
+    return next((p for a, n, p in saves if a == account and slot_label(n) == slot), None)
+
+
+def install(file, slot=None):
+    data = read_file(clean_path(file))
+    saves = find_saves()
+    slots = [slot.capitalize()] if slot else ["Manual 1", CONTINUE_SLOT]
+    accounts = {a for a, n, _ in saves if slot_label(n) in slots}
+    if len(accounts) != 1:
+        raise SaveError(f"Found {len(accounts)} accounts with {' or '.join(slots)}; need one. Try --list.")
+    account = accounts.pop()
+    targets = [(s, slot_paths(saves, account, s)) for s in slots]
+    folder = write_save([p for _, paths in targets for p in paths or []], data)
+    day, chapter, gold = describe(data)
+    print(f"{' and '.join(s for s, p in targets if p)}: day {day}, chapter {chapter}, gold {gold}")
+    if CONTINUE_SLOT not in slots:
+        print(f"Load {slots[0]} from the menu. Continue may open {CONTINUE_SLOT} instead.")
+    print(f"Backup: {folder}")
+
+
 def main():
     if sys.argv[1:] == ["--list"]:
         for account, name, paths in find_saves():
@@ -515,6 +662,11 @@ def main():
             print(f"{slot_label(name):12} day {day}  chapter {chapter}  gold {gold}")
             for p in paths:
                 print("   ", p)
+    elif sys.argv[1:2] == ["--install"] and len(sys.argv) in (3, 4):
+        try:
+            install(*sys.argv[2:])
+        except (SaveError, OSError, ValueError) as e:
+            sys.exit(f"Not installed: {e}")
     elif len(sys.argv) > 1:
         print(__doc__)
     else:

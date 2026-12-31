@@ -24,8 +24,17 @@ python3 DaveSaveEd/linux/davesaveed.py
 * **Steam Cloud:** the game keeps a second copy of each save in Steam's `userdata/<id>/1868140/remote` folder. With Steam Cloud on, it copies that one over the `SteamSData` file before loading, which undoes edits made only there. This port writes both copies.
 * **Backups:** both copies are saved to `~/.local/share/davesaveed/backups` before every write.
 * **Import and export:** paste a path or browse for a `.sav` or `.json` to load into a slot, or export a slot as JSON.
+* **Fish collection:** choose which fish are caught and with how many stars, by fish or by area, or copy the collection from another save.
+* **Install from the command line:** `davesaveed.py --install FILE [SLOT]`. With no slot it uses Manual 1 and Autosave 1, because Continue may open the autosave.
 
-Status: an imported save has been confirmed working in-game on a Steam Deck. Windows support is included but not yet tested on a real PC. Keep your own backup.
+| Part | Status |
+|---|---|
+| Importing or installing a whole save | Works in-game on a Steam Deck |
+| Fish collection window | Tested on copies of real saves, **not yet checked in-game** |
+| Editing Jungle DLC items | Fixed DLC ID (this fork uses 14252301, upstream 14250001), **not yet checked in-game** |
+| Windows | **Untested on a real PC.** Needs Python 3 installed |
+
+Keep your own backup as well.
 
 ## Disclaimer
 
