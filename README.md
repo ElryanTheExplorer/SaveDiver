@@ -47,6 +47,15 @@ In [`story-saves`](story-saves), and under **Save browser...** in the editor:
 
 They don't have everything unlocked: gear, money and fish are roughly what you'd have by then. They were built from an early save of my own and the game's data, not from anyone else's uploads. No DLC is included or unlocked, so you need to own it.
 
+## Old look and new look
+
+SaveDiver started out light. It's dark now, and list text is no longer cut off. There's no light option.
+
+| Old | New |
+|---|---|
+| ![Main window, old light look](screenshots/1-main-window-light.png) | ![Main window, new dark look](screenshots/1-main-window.png) |
+| ![Fish window, old light look](screenshots/3-fish-stars-light.png) | ![Fish window, new dark look](screenshots/3-fish-stars.png) |
+
 ## Credits
 
 * **FNGarvin**, author of DaveSaveEd. SaveDiver uses its item database (`embedded_sql.h`) and is a Python rewrite of its save decoding and ingredient tools. Used under the [MIT license](LICENSE).
